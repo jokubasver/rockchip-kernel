@@ -8,7 +8,10 @@
 #include <linux/clk.h>
 #include <linux/clk-provider.h>
 #include <linux/io.h>
+#include <asm/cacheflush.h>
+#include <linux/printk.h>
 #include <linux/of.h>
+#include <linux/rockchip/cpu.h>
 #include <linux/rockchip/rockchip_sip.h>
 #include <linux/slab.h>
 #include <soc/rockchip/rockchip_sip.h>
@@ -125,6 +128,8 @@ static int rockchip_ddrclk_sip_set_rate_v2(struct clk_hw *hw,
 	p = (struct share_params_ddrclk *)ddr_data.params;
 	if (p)
 		p->hz = drate;
+	if (soc_is_px30s())
+		__clean_dcache_area_poc((void *)ddr_data.params, 0x1000);
 
 	res = sip_smc_dram(SHARE_PAGE_TYPE_DDR, 0,
 			   ROCKCHIP_SIP_CONFIG_DRAM_SET_RATE);
@@ -132,7 +137,12 @@ static int rockchip_ddrclk_sip_set_rate_v2(struct clk_hw *hw,
 	if ((int)res.a1 == SIP_RET_SET_RATE_TIMEOUT) {
 		if (ddr_data.dmcfreq_wait_complete)
 			ddr_data.dmcfreq_wait_complete();
+		/* timeout means the change is running; poll afterwards */
+		if (soc_is_px30s())
+			return 0;
 	}
+	if (soc_is_px30s() && res.a1)
+		return -EIO;
 
 	return res.a0;
 }
@@ -163,10 +173,13 @@ static long rockchip_ddrclk_sip_round_rate_v2(struct clk_hw *hw,
 
 	res = sip_smc_dram(SHARE_PAGE_TYPE_DDR, 0,
 			   ROCKCHIP_SIP_CONFIG_DRAM_ROUND_RATE);
-	if (!res.a0)
+	if (!res.a0 && res.a1)
 		return res.a1;
-	else
-		return 0;
+	if (soc_is_px30s())
+		/* ATF cannot round (error or 0): keep the requested rate */
+		return rate;
+
+	return 0;
 }
 
 static const struct clk_ops rockchip_ddrclk_sip_ops_v2 = {

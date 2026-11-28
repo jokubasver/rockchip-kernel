@@ -65,6 +65,7 @@ dtb-$(CONFIG_ARCH_ROCKCHIP) += rk3326-r36max-type1-linux.dtb
 dtb-$(CONFIG_ARCH_ROCKCHIP) += rk3326-r36max-type2-linux.dtb
 dtb-$(CONFIG_ARCH_ROCKCHIP) += rk3326-r36max-type3-linux.dtb
 dtb-$(CONFIG_ARCH_ROCKCHIP) += rk3326-r36max2-linux.dtb
+dtb-$(CONFIG_ARCH_ROCKCHIP) += rk3326-pixel2s-linux.dtb
 dtb-$(CONFIG_ARCH_ROCKCHIP) += rk3326-r36pro-linux.dtb
 dtb-$(CONFIG_ARCH_ROCKCHIP) += rk3326-r36s-panel0-linux.dtb
 dtb-$(CONFIG_ARCH_ROCKCHIP) += rk3326-r36s-panel1-linux.dtb

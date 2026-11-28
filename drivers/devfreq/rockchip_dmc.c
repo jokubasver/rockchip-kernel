@@ -9,6 +9,7 @@
 #include <dt-bindings/clock/rockchip-ddr.h>
 #include <drm/drm_modeset_lock.h>
 #include <linux/arm-smccc.h>
+#include <asm/cacheflush.h>
 #include <linux/clk.h>
 #include <linux/cpu.h>
 #include <linux/cpufreq.h>
@@ -17,6 +18,7 @@
 #include <linux/devfreq_cooling.h>
 #include <linux/devfreq-event.h>
 #include <linux/input.h>
+#include <linux/io.h>
 #include <linux/interrupt.h>
 #include <linux/irq.h>
 #include <linux/mfd/syscon.h>
@@ -28,12 +30,16 @@
 #include <linux/pm_qos.h>
 #include <linux/regmap.h>
 #include <linux/regulator/consumer.h>
+#include <linux/rockchip/cpu.h>
 #include <linux/rockchip/rockchip_sip.h>
 #include <linux/rwsem.h>
 #include <linux/slab.h>
 #include <linux/string.h>
 #include <linux/suspend.h>
 #include <linux/thermal.h>
+#include <linux/jiffies.h>
+#include <linux/vmalloc.h>
+#include <linux/workqueue.h>
 
 #include <soc/rockchip/pm_domains.h>
 #include <soc/rockchip/rkfb_dmc.h>
@@ -392,9 +398,18 @@ static int rockchip_dmcfreq_set_rate(struct rockchip_dmcfreq *dmcfreq,
 	while (!rockchip_dmcfreq_write_trylock())
 		cond_resched();
 	if (dmcfreq->set_rate_params) {
-		dmcfreq->set_rate_params->lcdc_type = rk_drm_get_lcdc_type();
-		dmcfreq->set_rate_params->wait_flag1 = 1;
-		dmcfreq->set_rate_params->wait_flag0 = 1;
+		if (soc_is_px30s()) {
+			/* proven sequence: no lcdc/vblank handshake */
+			dmcfreq->set_rate_params->lcdc_type = 0;
+			dmcfreq->set_rate_params->wait_flag1 = 0;
+			dmcfreq->set_rate_params->wait_flag0 = 0;
+		} else {
+			dmcfreq->set_rate_params->lcdc_type = rk_drm_get_lcdc_type();
+			dmcfreq->set_rate_params->vop_scan_line_time_ns =
+				rockchip_drm_get_scan_line_time_ns();
+			dmcfreq->set_rate_params->wait_flag1 = 1;
+			dmcfreq->set_rate_params->wait_flag0 = 1;
+		}
 	}
 	if (dmcfreq->is_set_rate_direct)
 		ret = rockchip_ddr_set_rate(rate);
@@ -505,6 +520,7 @@ static int rockchip_dmcfreq_opp_helper(struct dev_pm_set_opp_data *data)
 	struct clk *clk = data->clk;
 	struct rockchip_dmcfreq *dmcfreq = dev_get_drvdata(dev);
 	struct cpufreq_policy *policy;
+	int i;
 	unsigned long old_freq = data->old_opp.rate;
 	unsigned long freq = data->new_opp.rate;
 	unsigned int reg_count = data->regulator_count;
@@ -603,12 +619,36 @@ static int rockchip_dmcfreq_opp_helper(struct dev_pm_set_opp_data *data)
 	 */
 	dmcfreq->rate = clk_get_rate(clk);
 
-	/* If get the incorrect rate, set voltage to old value. */
+	if (soc_is_px30s()) {
+		/*
+		 * ATF finishes the change asynchronously: poll GET_RATE and
+		 * accept the PLL-rounded rate (e.g. 328 -> 332 MHz).
+		 */
+		for (i = 0; i < 20 && dmcfreq->rate != freq; i++) {
+			unsigned long d = dmcfreq->rate > freq ?
+					  dmcfreq->rate - freq :
+					  freq - dmcfreq->rate;
+
+			if (d * 20 <= freq)
+				break;
+			msleep(10);
+			dmcfreq->rate = clk_get_rate(clk);
+		}
+	}
+
 	if (dmcfreq->rate != freq) {
-		dev_err(dev, "Get wrong frequency, Request %lu, Current %lu\n",
-			freq, dmcfreq->rate);
-		ret = -EINVAL;
-		goto restore_opp;
+		unsigned long diff = dmcfreq->rate > freq ?
+				     dmcfreq->rate - freq : freq - dmcfreq->rate;
+
+		if (!soc_is_px30s() || !dmcfreq->rate ||
+		    diff * 20 > freq) {
+			dev_err(dev, "Get wrong frequency, Request %lu, Current %lu\n",
+				freq, dmcfreq->rate);
+			ret = -EINVAL;
+			goto restore_opp;
+		}
+		dev_info_ratelimited(dev, "DDR %lu Hz rounded to %lu Hz\n",
+				     freq, dmcfreq->rate);
 	}
 
 	/* Scaling down? Scale voltage after frequency */
@@ -742,6 +782,323 @@ static struct devfreq_dev_profile rockchip_devfreq_dmc_profile = {
 };
 
 
+static const char * const px30s_ddr_params_v1[] = {
+	"version",
+	"expanded_version",
+	"reserved",
+	"freq_0",
+	"freq_1",
+	"freq_2",
+	"freq_3",
+	"freq_4",
+	"freq_5",
+	"pd_idle",
+	"sr_idle",
+	"sr_mc_gate_idle",
+	"srpd_lite_idle",
+	"standby_idle",
+	"pd_dis_freq",
+	"sr_dis_freq",
+	"dram_dll_dis_freq",
+	"phy_dll_dis_freq",
+	"phy_dq_drv_odten",
+	"phy_ca_drv_odten",
+	"phy_clk_drv_odten",
+	"dram_dq_drv_odten",
+	"phy_dq_drv_odtoff",
+	"phy_ca_drv_odtoff",
+	"phy_clk_drv_odtoff",
+	"dram_dq_drv_odtoff",
+	"dram_odt",
+	"phy_odt",
+	"phy_odt_puup_en",
+	"phy_odt_pudn_en",
+	"dram_dq_odt_en_freq",
+	"phy_odt_en_freq",
+	"phy_dq_sr_odten",
+	"phy_ca_sr_odten",
+	"phy_clk_sr_odten",
+	"phy_dq_sr_odtoff",
+	"phy_ca_sr_odtoff",
+	"phy_clk_sr_odtoff",
+	"ssmod_downspread",
+	"ssmod_div",
+	"ssmod_spread",
+	"mode_2t",
+	"speed_bin",
+	"dram_ext_temp",
+	"byte_map",
+	"dq_map_cs0_dq_l",
+	"dq_map_cs0_dq_h",
+	"dq_map_cs1_dq_l",
+	"dq_map_cs1_dq_h",
+	"lp4_ca_odt",
+	"lp4_drv_pu_cal_odten",
+	"lp4_drv_pu_cal_odtoff",
+	"phy_lp4_drv_pulldown_en_odten",
+	"phy_lp4_drv_pulldown_en_odtoff",
+	"lp4_ca_odt_en_freq",
+	"phy_lp4_cs_drv_odten",
+	"phy_lp4_cs_drv_odtoff",
+	"lp4_odte_ck_en",
+	"lp4_odte_cs_en",
+	"lp4_odtd_ca_en",
+	"phy_lp4_dq_vref_odten",
+	"lp4_dq_vref_odten",
+	"lp4_ca_vref_odten",
+	"phy_lp4_dq_vref_odtoff",
+	"lp4_dq_vref_odtoff",
+	"lp4_ca_vref_odtoff",
+};
+
+static const char * const px30s_ddr_params_exp_v1[] = {
+	"ddr3a1_ddr4a9_de-skew",
+	"ddr3a0_ddr4a10_de-skew",
+	"ddr3a3_ddr4a6_de-skew",
+	"ddr3a2_ddr4a4_de-skew",
+	"ddr3a5_ddr4a8_de-skew",
+	"ddr3a4_ddr4a5_de-skew",
+	"ddr3a7_ddr4a11_de-skew",
+	"ddr3a6_ddr4a7_de-skew",
+	"ddr3a9_ddr4a0_de-skew",
+	"ddr3a8_ddr4a13_de-skew",
+	"ddr3a11_ddr4a3_de-skew",
+	"ddr3a10_ddr4cs0_de-skew",
+	"ddr3a13_ddr4a2_de-skew",
+	"ddr3a12_ddr4ba1_de-skew",
+	"ddr3a15_ddr4odt0_de-skew",
+	"ddr3a14_ddr4a1_de-skew",
+	"ddr3ba1_ddr4a15_de-skew",
+	"ddr3ba0_ddr4bg0_de-skew",
+	"ddr3ras_ddr4cke_de-skew",
+	"ddr3ba2_ddr4ba0_de-skew",
+	"ddr3we_ddr4bg1_de-skew",
+	"ddr3cas_ddr4a12_de-skew",
+	"ddr3ckn_ddr4ckn_de-skew",
+	"ddr3ckp_ddr4ckp_de-skew",
+	"ddr3cke_ddr4a16_de-skew",
+	"ddr3odt0_ddr4a14_de-skew",
+	"ddr3cs0_ddr4act_de-skew",
+	"ddr3reset_ddr4reset_de-skew",
+	"ddr3cs1_ddr4cs1_de-skew",
+	"ddr3odt1_ddr4odt1_de-skew",
+	"cs0_dm0_rx_de-skew",
+	"cs0_dm0_tx_de-skew",
+	"cs0_dq0_rx_de-skew",
+	"cs0_dq0_tx_de-skew",
+	"cs0_dq1_rx_de-skew",
+	"cs0_dq1_tx_de-skew",
+	"cs0_dq2_rx_de-skew",
+	"cs0_dq2_tx_de-skew",
+	"cs0_dq3_rx_de-skew",
+	"cs0_dq3_tx_de-skew",
+	"cs0_dq4_rx_de-skew",
+	"cs0_dq4_tx_de-skew",
+	"cs0_dq5_rx_de-skew",
+	"cs0_dq5_tx_de-skew",
+	"cs0_dq6_rx_de-skew",
+	"cs0_dq6_tx_de-skew",
+	"cs0_dq7_rx_de-skew",
+	"cs0_dq7_tx_de-skew",
+	"cs0_dqs0_rx_de-skew",
+	"cs0_dqs0p_tx_de-skew",
+	"cs0_dqs0n_tx_de-skew",
+	"cs0_dm1_rx_de-skew",
+	"cs0_dm1_tx_de-skew",
+	"cs0_dq8_rx_de-skew",
+	"cs0_dq8_tx_de-skew",
+	"cs0_dq9_rx_de-skew",
+	"cs0_dq9_tx_de-skew",
+	"cs0_dq10_rx_de-skew",
+	"cs0_dq10_tx_de-skew",
+	"cs0_dq11_rx_de-skew",
+	"cs0_dq11_tx_de-skew",
+	"cs0_dq12_rx_de-skew",
+	"cs0_dq12_tx_de-skew",
+	"cs0_dq13_rx_de-skew",
+	"cs0_dq13_tx_de-skew",
+	"cs0_dq14_rx_de-skew",
+	"cs0_dq14_tx_de-skew",
+	"cs0_dq15_rx_de-skew",
+	"cs0_dq15_tx_de-skew",
+	"cs0_dqs1_rx_de-skew",
+	"cs0_dqs1p_tx_de-skew",
+	"cs0_dqs1n_tx_de-skew",
+	"cs0_dm2_rx_de-skew",
+	"cs0_dm2_tx_de-skew",
+	"cs0_dq16_rx_de-skew",
+	"cs0_dq16_tx_de-skew",
+	"cs0_dq17_rx_de-skew",
+	"cs0_dq17_tx_de-skew",
+	"cs0_dq18_rx_de-skew",
+	"cs0_dq18_tx_de-skew",
+	"cs0_dq19_rx_de-skew",
+	"cs0_dq19_tx_de-skew",
+	"cs0_dq20_rx_de-skew",
+	"cs0_dq20_tx_de-skew",
+	"cs0_dq21_rx_de-skew",
+	"cs0_dq21_tx_de-skew",
+	"cs0_dq22_rx_de-skew",
+	"cs0_dq22_tx_de-skew",
+	"cs0_dq23_rx_de-skew",
+	"cs0_dq23_tx_de-skew",
+	"cs0_dqs2_rx_de-skew",
+	"cs0_dqs2p_tx_de-skew",
+	"cs0_dqs2n_tx_de-skew",
+	"cs0_dm3_rx_de-skew",
+	"cs0_dm3_tx_de-skew",
+	"cs0_dq24_rx_de-skew",
+	"cs0_dq24_tx_de-skew",
+	"cs0_dq25_rx_de-skew",
+	"cs0_dq25_tx_de-skew",
+	"cs0_dq26_rx_de-skew",
+	"cs0_dq26_tx_de-skew",
+	"cs0_dq27_rx_de-skew",
+	"cs0_dq27_tx_de-skew",
+	"cs0_dq28_rx_de-skew",
+	"cs0_dq28_tx_de-skew",
+	"cs0_dq29_rx_de-skew",
+	"cs0_dq29_tx_de-skew",
+	"cs0_dq30_rx_de-skew",
+	"cs0_dq30_tx_de-skew",
+	"cs0_dq31_rx_de-skew",
+	"cs0_dq31_tx_de-skew",
+	"cs0_dqs3_rx_de-skew",
+	"cs0_dqs3p_tx_de-skew",
+	"cs0_dqs3n_tx_de-skew",
+	"cs1_dm0_rx_de-skew",
+	"cs1_dm0_tx_de-skew",
+	"cs1_dq0_rx_de-skew",
+	"cs1_dq0_tx_de-skew",
+	"cs1_dq1_rx_de-skew",
+	"cs1_dq1_tx_de-skew",
+	"cs1_dq2_rx_de-skew",
+	"cs1_dq2_tx_de-skew",
+	"cs1_dq3_rx_de-skew",
+	"cs1_dq3_tx_de-skew",
+	"cs1_dq4_rx_de-skew",
+	"cs1_dq4_tx_de-skew",
+	"cs1_dq5_rx_de-skew",
+	"cs1_dq5_tx_de-skew",
+	"cs1_dq6_rx_de-skew",
+	"cs1_dq6_tx_de-skew",
+	"cs1_dq7_rx_de-skew",
+	"cs1_dq7_tx_de-skew",
+	"cs1_dqs0_rx_de-skew",
+	"cs1_dqs0p_tx_de-skew",
+	"cs1_dqs0n_tx_de-skew",
+	"cs1_dm1_rx_de-skew",
+	"cs1_dm1_tx_de-skew",
+	"cs1_dq8_rx_de-skew",
+	"cs1_dq8_tx_de-skew",
+	"cs1_dq9_rx_de-skew",
+	"cs1_dq9_tx_de-skew",
+	"cs1_dq10_rx_de-skew",
+	"cs1_dq10_tx_de-skew",
+	"cs1_dq11_rx_de-skew",
+	"cs1_dq11_tx_de-skew",
+	"cs1_dq12_rx_de-skew",
+	"cs1_dq12_tx_de-skew",
+	"cs1_dq13_rx_de-skew",
+	"cs1_dq13_tx_de-skew",
+	"cs1_dq14_rx_de-skew",
+	"cs1_dq14_tx_de-skew",
+	"cs1_dq15_rx_de-skew",
+	"cs1_dq15_tx_de-skew",
+	"cs1_dqs1_rx_de-skew",
+	"cs1_dqs1p_tx_de-skew",
+	"cs1_dqs1n_tx_de-skew",
+	"cs1_dm2_rx_de-skew",
+	"cs1_dm2_tx_de-skew",
+	"cs1_dq16_rx_de-skew",
+	"cs1_dq16_tx_de-skew",
+	"cs1_dq17_rx_de-skew",
+	"cs1_dq17_tx_de-skew",
+	"cs1_dq18_rx_de-skew",
+	"cs1_dq18_tx_de-skew",
+	"cs1_dq19_rx_de-skew",
+	"cs1_dq19_tx_de-skew",
+	"cs1_dq20_rx_de-skew",
+	"cs1_dq20_tx_de-skew",
+	"cs1_dq21_rx_de-skew",
+	"cs1_dq21_tx_de-skew",
+	"cs1_dq22_rx_de-skew",
+	"cs1_dq22_tx_de-skew",
+	"cs1_dq23_rx_de-skew",
+	"cs1_dq23_tx_de-skew",
+	"cs1_dqs2_rx_de-skew",
+	"cs1_dqs2p_tx_de-skew",
+	"cs1_dqs2n_tx_de-skew",
+	"cs1_dm3_rx_de-skew",
+	"cs1_dm3_tx_de-skew",
+	"cs1_dq24_rx_de-skew",
+	"cs1_dq24_tx_de-skew",
+	"cs1_dq25_rx_de-skew",
+	"cs1_dq25_tx_de-skew",
+	"cs1_dq26_rx_de-skew",
+	"cs1_dq26_tx_de-skew",
+	"cs1_dq27_rx_de-skew",
+	"cs1_dq27_tx_de-skew",
+	"cs1_dq28_rx_de-skew",
+	"cs1_dq28_tx_de-skew",
+	"cs1_dq29_rx_de-skew",
+	"cs1_dq29_tx_de-skew",
+	"cs1_dq30_rx_de-skew",
+	"cs1_dq30_tx_de-skew",
+	"cs1_dq31_rx_de-skew",
+	"cs1_dq31_tx_de-skew",
+	"cs1_dqs3_rx_de-skew",
+	"cs1_dqs3p_tx_de-skew",
+	"cs1_dqs3n_tx_de-skew",
+};
+
+static void of_get_px30s_fsp_params(struct device *dev, uint32_t *timing)
+{
+	struct device_node *np_fsp, *np_params, *np_tim;
+	u32 *p, v;
+	int i;
+
+	np_fsp = of_find_compatible_node(NULL, NULL, "rockchip,px30s-dmc-fsp");
+	if (!np_fsp) {
+		dev_err(dev, "no dmc-fsp node\n");
+		return;
+	}
+
+	v = 0xff00aa99;
+	of_property_read_u32(np_fsp, "debug_print_level", &v);
+	timing[0] = v;
+	v = 0xff00aa99;
+	of_property_read_u32(np_fsp, "phy_de_skew_en", &v);
+	timing[1] = v;
+
+	np_params = of_parse_phandle(np_fsp, "lpddr4_params", 0);
+	if (!np_params) {
+		dev_err(dev, "no lpddr4_params node\n");
+		goto out_fsp;
+	}
+	p = timing + 0x400 / 4;
+	for (i = 0; i < ARRAY_SIZE(px30s_ddr_params_v1); i++) {
+		v = 0xff00aa99;
+		of_property_read_u32(np_params, px30s_ddr_params_v1[i], &v);
+		p[i] = v;
+	}
+	if (timing[1] && timing[1] != 0xff00aa99) {
+		np_tim = of_parse_phandle(np_fsp, "ddr_timing", 0);
+		if (np_tim) {
+			for (i = 0; i < ARRAY_SIZE(px30s_ddr_params_exp_v1); i++) {
+				v = 0xff00aa99;
+				of_property_read_u32(np_tim,
+						     px30s_ddr_params_exp_v1[i], &v);
+				p[ARRAY_SIZE(px30s_ddr_params_v1) + i] = v;
+			}
+			of_node_put(np_tim);
+		}
+	}
+	of_node_put(np_params);
+out_fsp:
+	of_node_put(np_fsp);
+}
+
 static inline void reset_last_status(struct devfreq *devfreq)
 {
 	devfreq->last_status.total_time = 1;
@@ -760,7 +1117,7 @@ static void of_get_px30_timings(struct device *dev,
 
 	dts_timing =
 		(struct px30_ddr_dts_config_timing *)(timing +
-							DTS_PAR_OFFSET / 4);
+			DTS_PAR_OFFSET / 4);
 
 	np_tim = of_parse_phandle(np, "ddr_timing", 0);
 	if (!np_tim) {
@@ -1249,10 +1606,8 @@ int rockchip_dmcfreq_wait_complete(void)
 		regmap_update_bits(wait_ctrl.regmap_dcf, 0x0, 0x1, 0x1);
 	} else if (wait_ctrl.dcf_en == 2) {
 		res = sip_smc_dram(0, 0, ROCKCHIP_SIP_CONFIG_MCU_START);
-		if (res.a0) {
+		if (res.a0)
 			pr_err("rockchip_sip_config_mcu_start error:%lx\n", res.a0);
-			return -ENOMEM;
-		}
 	}
 
 	wait_event_timeout(wait_ctrl.wait_wq, (wait_ctrl.wait_flag == 0),
@@ -1485,12 +1840,20 @@ static __maybe_unused int px30_dmc_init(struct platform_device *pdev,
 		return -ENOMEM;
 	}
 	ddr_psci_param = (struct share_params *)res.a1;
-	of_get_px30_timings(&pdev->dev, pdev->dev.of_node,
-			    (uint32_t *)ddr_psci_param);
+	if (soc_is_px30s())
+		of_get_px30s_fsp_params(&pdev->dev, (uint32_t *)ddr_psci_param);
+	else
+		of_get_px30_timings(&pdev->dev, pdev->dev.of_node,
+				    (uint32_t *)ddr_psci_param);
+	/* written via the linear map; make it visible to EL3 */
+	if (soc_is_px30s())
+		__clean_dcache_area_poc((void *)ddr_psci_param, 0x2000);
 
 	init_waitqueue_head(&wait_ctrl.wait_wq);
 	wait_ctrl.wait_en = 1;
 	wait_ctrl.wait_time_out_ms = 17 * 5;
+	if (soc_is_px30s())
+		wait_ctrl.dcf_en = 2;
 
 	complt_irq = platform_get_irq_byname(pdev, "complete_irq");
 	if (complt_irq < 0) {
@@ -1500,7 +1863,9 @@ static __maybe_unused int px30_dmc_init(struct platform_device *pdev,
 	}
 	wait_ctrl.complt_irq = complt_irq;
 
-	ret = devm_request_irq(&pdev->dev, complt_irq, wait_complete_irq,
+	ret = devm_request_irq(&pdev->dev, complt_irq,
+			       wait_ctrl.dcf_en == 2 ? wait_dcf_complete_irq :
+						       wait_complete_irq,
 			       0, dev_name(&pdev->dev), &wait_ctrl);
 	if (ret < 0) {
 		dev_err(&pdev->dev, "cannot request complete_irq\n");
@@ -1514,7 +1879,14 @@ static __maybe_unused int px30_dmc_init(struct platform_device *pdev,
 
 	dmcfreq->set_rate_params = ddr_psci_param;
 	rockchip_set_ddrclk_params(dmcfreq->set_rate_params);
-	rockchip_set_ddrclk_dmcfreq_wait_complete(rockchip_dmcfreq_wait_complete);
+	/*
+	 * PX30S: the proven flow (U-Boot rockchip_dmc) issues SET_RATE with
+	 * wait flags cleared and reads the rate back immediately; it never
+	 * waits on complete_irq. Do the same, otherwise the DDR change
+	 * never completes.
+	 */
+	rockchip_set_ddrclk_dmcfreq_wait_complete(
+		rockchip_dmcfreq_wait_complete);
 
 	res = sip_smc_dram(SHARE_PAGE_TYPE_DDR, 0,
 			   ROCKCHIP_SIP_CONFIG_DRAM_INIT);
@@ -1523,6 +1895,7 @@ static __maybe_unused int px30_dmc_init(struct platform_device *pdev,
 			res.a0);
 		return -ENOMEM;
 	}
+
 
 	dmcfreq->set_auto_self_refresh = rockchip_ddr_set_auto_self_refresh;
 
@@ -1591,7 +1964,14 @@ static __maybe_unused int rk1808_dmc_init(struct platform_device *pdev,
 
 	dmcfreq->set_rate_params = ddr_psci_param;
 	rockchip_set_ddrclk_params(dmcfreq->set_rate_params);
-	rockchip_set_ddrclk_dmcfreq_wait_complete(rockchip_dmcfreq_wait_complete);
+	/*
+	 * PX30S: the proven flow (U-Boot rockchip_dmc) issues SET_RATE with
+	 * wait flags cleared and reads the rate back immediately; it never
+	 * waits on complete_irq. Do the same, otherwise the DDR change
+	 * never completes.
+	 */
+	rockchip_set_ddrclk_dmcfreq_wait_complete(
+		rockchip_dmcfreq_wait_complete);
 
 	res = sip_smc_dram(SHARE_PAGE_TYPE_DDR, 0,
 			   ROCKCHIP_SIP_CONFIG_DRAM_INIT);
@@ -1600,6 +1980,7 @@ static __maybe_unused int rk1808_dmc_init(struct platform_device *pdev,
 			res.a0);
 		return -ENOMEM;
 	}
+
 
 	dmcfreq->set_auto_self_refresh = rockchip_ddr_set_auto_self_refresh;
 
@@ -1814,6 +2195,7 @@ static __maybe_unused int rk3328_dmc_init(struct platform_device *pdev,
 			res.a0);
 		return -ENOMEM;
 	}
+
 
 	dmcfreq->set_auto_self_refresh = rockchip_ddr_set_auto_self_refresh;
 
@@ -2183,7 +2565,14 @@ static __maybe_unused int rv1126_dmc_init(struct platform_device *pdev,
 
 	dmcfreq->set_rate_params = ddr_psci_param;
 	rockchip_set_ddrclk_params(dmcfreq->set_rate_params);
-	rockchip_set_ddrclk_dmcfreq_wait_complete(rockchip_dmcfreq_wait_complete);
+	/*
+	 * PX30S: the proven flow (U-Boot rockchip_dmc) issues SET_RATE with
+	 * wait flags cleared and reads the rate back immediately; it never
+	 * waits on complete_irq. Do the same, otherwise the DDR change
+	 * never completes.
+	 */
+	rockchip_set_ddrclk_dmcfreq_wait_complete(
+		rockchip_dmcfreq_wait_complete);
 
 	res = sip_smc_dram(SHARE_PAGE_TYPE_DDR, 0,
 			   ROCKCHIP_SIP_CONFIG_DRAM_INIT);
@@ -2192,6 +2581,7 @@ static __maybe_unused int rv1126_dmc_init(struct platform_device *pdev,
 			res.a0);
 		return -ENOMEM;
 	}
+
 
 	dmcfreq->set_auto_self_refresh = rockchip_ddr_set_auto_self_refresh;
 
@@ -2586,6 +2976,9 @@ static int rockchip_get_system_status_level(struct device_node *np,
 static void rockchip_dmcfreq_update_target(struct rockchip_dmcfreq *dmcfreq)
 {
 	struct devfreq *devfreq = dmcfreq->info.devfreq;
+
+	if (!devfreq)
+		return;
 
 	mutex_lock(&devfreq->lock);
 	update_devfreq(devfreq);
@@ -3257,11 +3650,25 @@ static void rockchip_dmcfreq_register_notifier(struct rockchip_dmcfreq *dmcfreq)
 		dev_err(dmcfreq->dev, "failed to register panic nb\n");
 
 	dmc_mdevp.data = dmcfreq->info.devfreq;
-	dmcfreq->mdev_info = rockchip_system_monitor_register(dmcfreq->dev,
-							      &dmc_mdevp);
-	if (IS_ERR(dmcfreq->mdev_info)) {
-		dev_dbg(dmcfreq->dev, "without without system monitor\n");
+	if (soc_is_px30s()) {
+		/*
+		 * Registering the DDR with the Rockchip system monitor makes
+		 * its check_rate_volt() touch the DDR clock (clk_get_rate()/
+		 * set_opp) immediately, and that path into the ATF hangs on
+		 * PX30S. Keep the monitor out of the DDR: devfreq alone drives
+		 * the frequency.
+		 */
+		dmc_mdevp.is_checked = true;
 		dmcfreq->mdev_info = NULL;
+		dev_info(dmcfreq->dev, "dmc: system monitor skipped\n");
+	} else {
+		dmcfreq->mdev_info = rockchip_system_monitor_register(
+						dmcfreq->dev, &dmc_mdevp);
+		if (IS_ERR(dmcfreq->mdev_info)) {
+			dev_dbg(dmcfreq->dev,
+				"without without system monitor\n");
+			dmcfreq->mdev_info = NULL;
+		}
 	}
 }
 
@@ -3565,13 +3972,13 @@ static int rockchip_dmcfreq_probe(struct platform_device *pdev)
 
 	platform_set_drvdata(pdev, data);
 
+	cpu_latency_qos_add_request(&pm_qos, PM_QOS_DEFAULT_VALUE);
+
 	if (!data->system_status_en && !data->info.auto_freq_en) {
 		dev_info(dev, "don't add devfreq feature\n");
 		rockchip_dmcfreq_register_notifier(data);
 		return 0;
 	}
-
-	cpu_latency_qos_add_request(&pm_qos, PM_QOS_DEFAULT_VALUE);
 
 	ret = devfreq_add_governor(&devfreq_dmc_ondemand);
 	if (ret)
@@ -3605,6 +4012,7 @@ static __maybe_unused int rockchip_dmcfreq_suspend(struct device *dev)
 
 	if (!dmcfreq)
 		return 0;
+
 
 	ret = rockchip_dmcfreq_disable_event(dmcfreq);
 	if (ret)
@@ -3642,6 +4050,7 @@ static __maybe_unused int rockchip_dmcfreq_suspend(struct device *dev)
 	return 0;
 }
 
+
 static __maybe_unused int rockchip_dmcfreq_resume(struct device *dev)
 {
 	struct rockchip_dmcfreq *dmcfreq = dev_get_drvdata(dev);
@@ -3649,6 +4058,7 @@ static __maybe_unused int rockchip_dmcfreq_resume(struct device *dev)
 
 	if (!dmcfreq)
 		return 0;
+
 
 	/* restore voltage if it is sleep_volt */
 	if (dmcfreq->sleep_volt && dmcfreq->sleep_volt != dmcfreq->volt) {

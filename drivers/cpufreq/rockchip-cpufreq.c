@@ -699,6 +699,14 @@ int rockchip_cpufreq_adjust_power_scale(struct device *dev)
 }
 EXPORT_SYMBOL_GPL(rockchip_cpufreq_adjust_power_scale);
 
+static bool rk_in_resume;
+static bool rk_no_dvfs_after_resume;
+
+static inline bool rk_p2s_board(void)
+{
+	return of_machine_is_compatible("gamekiddy,gkd-pixel2s");
+}
+
 int rockchip_cpufreq_opp_set_rate(struct device *dev, unsigned long target_freq)
 {
 	struct cluster_info *cluster;
@@ -709,6 +717,15 @@ int rockchip_cpufreq_opp_set_rate(struct device *dev, unsigned long target_freq)
 	cluster = rockchip_cluster_info_lookup(dev->id);
 	if (!cluster)
 		return -EINVAL;
+
+	/*
+	 * On px30s the first APLL reprogram after a deep-sleep resume can
+	 * glitch the CPU clock: userspace then sees undefined instructions on
+	 * valid code and the machine dies.  Keep the frequency fixed after a
+	 * resume; the working point is re-applied in rockchip_cpufreq_resume().
+	 */
+	if (rk_p2s_board() && rk_no_dvfs_after_resume && !rk_in_resume)
+		return 0;
 
 	rockchip_monitor_volt_adjust_lock(cluster->mdev_info);
 	ret = dev_pm_opp_set_rate(dev, target_freq);
@@ -738,6 +755,20 @@ static int rockchip_cpufreq_suspend(struct cpufreq_policy *policy)
 		rockchip_monitor_suspend_low_temp_adjust(policy->cpu);
 
 	return ret;
+}
+
+static int rockchip_cpufreq_resume(struct cpufreq_policy *policy)
+{
+	if (!rk_p2s_board())
+		return 0;
+
+	rk_in_resume = true;
+	if (policy->max)
+		__cpufreq_driver_target(policy, policy->max, CPUFREQ_RELATION_H);
+	rk_in_resume = false;
+	rk_no_dvfs_after_resume = true;
+
+	return 0;
 }
 
 static int rockchip_cpufreq_add_monitor(struct cluster_info *cluster,
@@ -1035,6 +1066,8 @@ static int __init rockchip_cpufreq_driver_init(void)
 
 	pdata.have_governor_per_policy = true;
 	pdata.suspend = rockchip_cpufreq_suspend;
+	if (rk_p2s_board())
+		pdata.resume = rockchip_cpufreq_resume;
 
 	ret = cpufreq_register_notifier(&rockchip_cpufreq_notifier_block,
 					CPUFREQ_POLICY_NOTIFIER);
