@@ -53,3 +53,11 @@ ArkOS4Clone gauge and its `rk817_gauge=` parameter are gone: a
 `rk817_gauge=arkos4clone` left in `boot.ini` does nothing, and
 rk817-calibrationd does not start, as its unit needs the ArkOS4Clone gauge's
 `rk817_calibration` attribute.
+
+At its first boot the gauge sets FCC, the full charge capacity, back to the
+DT `design_capacity` once (`fcc A -> B mAh, saved ... counter ...`), scaling
+the saved capacity and the counter with it so the percentage does not jump.
+The ArkOS4Clone gauge shrank FCC at power offs under load, down to 2263 mAh
+on an R36S clone whose cell gives about 2650 mAh, and this gauge never
+raises it. The PMIC's 0xA7 register, which nothing else uses, records that
+it happened.
