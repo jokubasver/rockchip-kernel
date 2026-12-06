@@ -26,6 +26,7 @@
 #include <linux/regmap.h>
 #include <linux/rk_keys.h>
 #include <linux/rtc.h>
+#include <linux/reboot.h>
 #include <linux/timer.h>
 #include <linux/wakelock.h>
 #include <linux/workqueue.h>
@@ -33,6 +34,10 @@
 static int dbg_enable;
 
 module_param_named(dbg_level, dbg_enable, int, 0644);
+
+static bool lowpwr_poweroff = true;
+module_param(lowpwr_poweroff, bool, 0644);
+MODULE_PARM_DESC(lowpwr_poweroff, "Power off cleanly below power_off_thresd under load");
 
 #define DBG(args...) \
 	do { \
@@ -460,6 +465,7 @@ struct rk817_battery_device {
 	int				rsoc;
 	int				delta_rsoc;
 	int				fake_offline;
+	bool				lowpwr_poweroff_sent;
 	int				fake_full_soc;
 	int				age_ocv_soc;
 	bool				age_allow_update;
@@ -2208,6 +2214,20 @@ static void rk817_bat_lowpwr_check(struct rk817_battery_device *battery)
 				battery->dsoc -= 1000;
 			DBG("low power, soc=%d, current=%d\n",
 			    battery->dsoc, battery->current_avg);
+			/*
+			 * Nothing in userspace powers off at 0 %: without
+			 * this the system runs on until the cell can no
+			 * longer hold it up and dies without saving anything.
+			 */
+			if (lowpwr_poweroff && !battery->lowpwr_poweroff_sent) {
+				BAT_INFO("battery %d mV at %d mA: below %d mV, power off, dsoc %d%%\n",
+					 battery->voltage_avg,
+					 battery->current_avg, pwr_off_thresd,
+					 battery->dsoc / 1000);
+				battery->lowpwr_poweroff_sent = true;
+				rk817_bat_save_data(battery);
+				orderly_poweroff(false);
+			}
 		}
 	} else {
 		time = 0;
