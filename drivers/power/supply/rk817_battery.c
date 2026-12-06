@@ -111,6 +111,15 @@ module_param_named(dbg_level, dbg_enable, int, 0644);
 /* fcc */
 #define MIN_FCC				500
 #define CAP_INVALID			0x80
+/*
+ * PMIC register 0xA7 (CALC_REST_REGL), which nothing else uses, holds
+ * FCC_FLAGS_MAGIC in its upper nibble once FCC was set back to the DT
+ * design_capacity, see rk817_bat_reset_fcc_once(). A PMIC that lost the
+ * battery reads 0.
+ */
+#define FCC_FLAGS_MAGIC_MASK		0xf0
+#define FCC_FLAGS_MAGIC			0xa0
+#define FCC_FLAG_RESET			0x01
 
 /* virtual params */
 #define VIRTUAL_CURRENT			1000
@@ -1593,8 +1602,50 @@ finish:
 	    rk817_bat_get_prev_cap(battery));
 }
 
+/*
+ * Once: FCC back to the DT design_capacity. The ArkOS4Clone gauge, which
+ * kernels before this one could run instead, shrank FCC at every power off
+ * under a game's load, down to 2263 mAh on an R36S clone whose cell gives
+ * about 2650 mAh; this gauge never raises it, and read 0 % with a quarter
+ * of the cell left. The saved capacity and the counter keep their share of
+ * FCC, so the percentage does not jump; the next full charge sets the
+ * counter to FCC.
+ */
+static void rk817_bat_reset_fcc_once(struct rk817_battery_device *battery)
+{
+	int flags = rk817_bat_field_read(battery, CALC_REST_REGL);
+	int design = battery->pdata->design_capacity;
+	int fcc, cap, now;
+
+	if (flags < 0)
+		return;
+	if ((flags & FCC_FLAGS_MAGIC_MASK) != FCC_FLAGS_MAGIC)
+		flags = FCC_FLAGS_MAGIC;
+	if (flags & FCC_FLAG_RESET)
+		return;
+
+	fcc = rk817_bat_field_read(battery, NEW_FCC_REG2) << 16;
+	fcc |= rk817_bat_field_read(battery, NEW_FCC_REG1) << 8;
+	fcc |= rk817_bat_field_read(battery, NEW_FCC_REG0) << 0;
+	if (design >= MIN_FCC && fcc >= MIN_FCC && fcc != design &&
+	    fcc <= battery->pdata->design_qmax) {
+		cap = rk817_bat_get_prev_cap(battery);
+		now = rk817_bat_get_capacity_mah(battery);
+		BAT_INFO("fcc %d -> %d mAh, saved %d -> %d mAh, counter %d -> %d mAh\n",
+			 fcc, design, cap, cap * design / fcc,
+			 now, now * design / fcc);
+		rk817_bat_save_fcc(battery, design);
+		rk817_bat_update_qmax(battery, battery->pdata->design_qmax);
+		rk817_bat_save_cap(battery, cap * design / fcc);
+		if (now > 0)
+			rk817_bat_init_coulomb_cap(battery, now * design / fcc);
+	}
+	rk817_bat_field_write(battery, CALC_REST_REGL, flags | FCC_FLAG_RESET);
+}
+
 static void rk817_bat_rsoc_init(struct rk817_battery_device *battery)
 {
+	rk817_bat_reset_fcc_once(battery);
 	battery->is_first_power_on = is_rk817_bat_first_pwron(battery);
 	battery->pwroff_min = rk817_bat_get_off_count(battery);
 	battery->pwron_voltage = rk817_bat_get_pwron_voltage(battery);
