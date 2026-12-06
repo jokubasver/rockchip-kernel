@@ -61,3 +61,11 @@ The ArkOS4Clone gauge shrank FCC at power offs under load, down to 2263 mAh
 on an R36S clone whose cell gives about 2650 mAh, and this gauge never
 raises it. The PMIC's 0xA7 register, which nothing else uses, records that
 it happened.
+
+Below `power_off_thresd` under load for a minute, or 50 mV below it at
+once, the gauge powers the system off cleanly (`battery V mV at I mA: below
+T mV, power off, dsoc N%`); before, nothing did, and the system ran until
+the cell could no longer hold it up. `rk817_battery.lowpwr_poweroff=0`
+turns this off. Under a game's load on the R36S clone's 0.3 Ohm cell this
+comes with up to about 40 % of the charge still in the cell, which a menu
+or a lighter game could have used.
