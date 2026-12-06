@@ -33,7 +33,7 @@ cp -a out/arkos4clone/dist/. ../arkos4clone/
 
 | Path | Contents |
 | --- | --- |
-| `dist/boot/dArkOS/consoles/kernel/5.10/Image` | the kernel, one for both battery gauges |
+| `dist/boot/dArkOS/consoles/kernel/5.10/Image` | the kernel |
 | `dist/boot/dArkOS/consoles/<console>/5.10/<dtb>` | the DTB each OS console folder uses |
 | `dist/boot/dArkOS/consoles/dtbo/5.10/rk3326-oc-voltage.dtbo` | overclock voltage overlay for this kernel |
 | `dist/rootfs/dArkOS/usr/lib/modules/<release>/` | stripped modules, depmod run |
@@ -48,17 +48,8 @@ appends to it, for test builds that must not clash with an installed release.
 
 ## Battery gauge
 
-Both RK817 gauges are built in. The kernel command line picks one:
-
-- no parameter, or `rk817_gauge=rockchip`: the standard Rockchip gauge
-  (the OS pairs it with batteryplus);
-- `rk817_gauge=arkos4clone`: the ArkOS4Clone coulomb-counting gauge. Its
-  `rk817-battery` device then has the `rk817_calibration` attribute that
-  rk817-calibrationd saves and restores.
-
-The ArkOS4Clone gauge also takes `rk817_battery_arkos4clone.lowpwr_poweroff`
-(default 1), `.drift_correct` and `.drift_log` (default 0). With
-`drift_log=1` it logs each rest sample and the correction `drift_correct`
-would make (`hybrid: rest ... fix -N%`), without applying it. It always logs
-the counter at boot, at each finished charge (`counter N% -> 100%`) and at a
-low-battery power off (`counter N% -> 0%`).
+The RK817 battery uses the standard Rockchip gauge, `rk817_battery.c`. The
+ArkOS4Clone gauge and its `rk817_gauge=` parameter are gone: a
+`rk817_gauge=arkos4clone` left in `boot.ini` does nothing, and
+rk817-calibrationd does not start, as its unit needs the ArkOS4Clone gauge's
+`rk817_calibration` attribute.
