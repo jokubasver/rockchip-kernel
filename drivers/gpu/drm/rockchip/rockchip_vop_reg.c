@@ -1642,13 +1642,28 @@ static const struct vop_win_phy px30_win23_data = {
 	.color_key_en = VOP_REG(RK3368_WIN2_COLOR_KEY, 0x1, 24),
 };
 
+/*
+ * PX30/RK3326: advertise modifiers so the planes get IN_FORMATS. The AFBC
+ * decoder (win1 only) is programmed for the basic 16x16 layout alone:
+ * vop_afbdc_atomic_check() ignores every other AFBC variant and such a
+ * buffer would be scanned out as linear, so list only that one.
+ */
+static const uint64_t px30_format_modifiers_afbc[] = {
+	DRM_FORMAT_MOD_ARM_AFBC(AFBC_FORMAT_MOD_BLOCK_SIZE_16x16),
+	DRM_FORMAT_MOD_LINEAR,
+	DRM_FORMAT_MOD_INVALID,
+};
+
 static const struct vop_win_data px30_vop_big_win_data[] = {
 	{ .base = 0x00, .phy = &rk3366_lit_win0_data,
+	  .format_modifiers = format_modifiers,
 	  .type = DRM_PLANE_TYPE_OVERLAY },
 	{ .base = 0x00, .phy = &rk3366_lit_win1_data,
+	  .format_modifiers = px30_format_modifiers_afbc,
 	  .type = DRM_PLANE_TYPE_PRIMARY,
 	  .feature = WIN_FEATURE_AFBDC },
 	{ .base = 0xe0, .phy = &px30_win23_data,
+	  .format_modifiers = format_modifiers,
 	  .type = DRM_PLANE_TYPE_CURSOR,
 	  .area = rk3368_area_data,
 	  .area_size = ARRAY_SIZE(rk3368_area_data), },
@@ -1657,6 +1672,7 @@ static const struct vop_win_data px30_vop_big_win_data[] = {
 static const struct vop_win_data px30_vop_lit_win_data[] = {
 	{ .phy = NULL },
 	{ .base = 0x00, .phy = &rk3366_lit_win1_data,
+	  .format_modifiers = format_modifiers,
 	  .type = DRM_PLANE_TYPE_PRIMARY },
 	{ .phy = NULL },
 };
