@@ -154,7 +154,7 @@
 /* 最大独立 LED 数量 */
 #define MAX_LEDS		14
 
-/* Pixel2S 电量条 LED 数量（pixel-led-0..4） */
+/* 五段电量条 LED 数量（pixel-led-0..4） */
 #define PIXEL_LED_COUNT		5
 
 /* 充电时电量条 LED 依次闪烁的步进间隔（毫秒） */
@@ -326,7 +326,7 @@ struct arkos4clone_led_priv {
 	bool full;
 	bool charge_monitoring;
 
-	/* Pixel2S 电量条 LED：充电时依次闪烁 */
+	/* 五段电量条 LED：充电时依次闪烁 */
 	struct delayed_work pixel_chase_work;
 	int pixel_chase_idx;
 	bool pixel_chase_active;
@@ -996,7 +996,7 @@ static void arkos4clone_led_cleanup(struct arkos4clone_led *led)
 	}
 }
 
-/* ===== Pixel2S 电量条 LED ===== */
+/* ===== 五段电量条 LED ===== */
 
 static bool arkos4clone_has_pixel_leds(struct arkos4clone_led_priv *priv)
 {

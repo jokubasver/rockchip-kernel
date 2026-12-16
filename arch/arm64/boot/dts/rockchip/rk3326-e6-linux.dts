@@ -489,6 +489,7 @@
  * the dmc-fsp node there, so the bootloader also needs the de-skew table.
  */
 &dmc_fsp {
+	rockchip,fallback-dram-type = <6>; /* LPDDR3 */
 	ddr_timing = <&ddr_timing>;
 };
 
