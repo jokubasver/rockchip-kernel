@@ -913,6 +913,15 @@ static int setup_initial_state(struct drm_device *drm_dev,
 	s = to_rockchip_crtc_state(crtc->state);
 	s->output_type = connector->connector_type;
 
+	/* For a handed-over screen that stays dark: what was set up */
+	dev_info(drm_dev->dev,
+		 "logo: connector[%s] crtc[%d], mode %dx%d@%d %dkHz %s, frame %dx%d at %d,%d\n",
+		 connector->name, pipe, mode->hdisplay, mode->vdisplay,
+		 drm_mode_vrefresh(mode), mode->clock,
+		 match && is_crtc_enabled ? "kept from the bootloader" : "set up again",
+		 fb_width, fb_height, primary_state->crtc_x,
+		 primary_state->crtc_y);
+
 	return 0;
 
 error_crtc:
@@ -1169,6 +1178,17 @@ void rockchip_drm_show_logo(struct drm_device *drm_dev)
 	}
 
 	ret = drm_atomic_commit(state);
+	/* For a handed-over screen that stays dark: did the commit go through */
+	{
+		struct rockchip_drm_mode_set *entry;
+		unsigned int num = 0;
+
+		list_for_each_entry(entry, &mode_set_list, head)
+			num++;
+		dev_info(drm_dev->dev,
+			 "logo: %u display(s) handed over by the bootloader, commit %s (%d)\n",
+			 num, ret ? "failed" : "done", ret);
+	}
 	/**
 	 * todo
 	 * drm_atomic_clean_old_fb(drm_dev, plane_mask, ret);

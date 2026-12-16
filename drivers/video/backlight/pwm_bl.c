@@ -116,6 +116,14 @@ static int pwm_backlight_update_status(struct backlight_device *bl)
 	int brightness = backlight_get_brightness(bl);
 	struct pwm_state state;
 
+	/* each time the light is switched on or off: why */
+	if ((brightness > 0) != pb->enabled)
+		dev_info(pb->dev,
+			 "backlight: %s (level %d, power %d, fb blank %d, flags %x)\n",
+			 brightness > 0 ? "on" : "off", brightness,
+			 bl->props.power, bl->props.fb_blank,
+			 bl->props.state);
+
 	if (pb->notify)
 		brightness = pb->notify(pb->dev, brightness);
 
@@ -451,6 +459,13 @@ static int pwm_backlight_initial_power_state(const struct pwm_bl_data *pb)
 	 */
 
 	/* Not booted with device tree or no phandle link to the node */
+	dev_info(pb->dev,
+		 "backlight: found %s (enable gpio %s, power supply %s, pwm %s)\n",
+		 active ? "on" : "off",
+		 pb->enable_gpio ? (gpiod_get_value_cansleep(pb->enable_gpio) ? "on" : "off") : "none",
+		 regulator_is_enabled(pb->power_supply) ? "on" : "off",
+		 pwm_is_enabled(pb->pwm) ? "running" : "stopped");
+
 	if (!node || !node->phandle)
 		return FB_BLANK_UNBLANK;
 

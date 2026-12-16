@@ -122,6 +122,12 @@ static int logo_lines;
 /* logo_shown is an index to vc_cons when >= 0; otherwise follows FBCON_LOGO
    enums.  */
 static int logo_shown = FBCON_LOGO_CANSHOW;
+/* the framebuffer whose screen shows a logo the bootloader handed over when
+   the console is registered (see fbcon_handover_logo()), and whether that
+   logo is still on the foreground console */
+static struct fb_info *handover_fb;
+static bool handover_logo;
+static unsigned int handover_vc;
 /* console mappings */
 static unsigned int first_fb_vc;
 static unsigned int last_fb_vc = MAX_NR_CONSOLES - 1;
@@ -1027,6 +1033,75 @@ static const char *fbcon_startup(void)
 	return display_desc;
 }
 
+/*
+ * The screen of the foreground console shows a logo the bootloader handed
+ * over and the driver copied into the console's framebuffer: keep it there
+ * when the console is registered, instead of painting the text screen over
+ * it.  The logo takes all the rows, so the text starts with a clean screen
+ * when it is written (fbcon_drop_handover_logo()); a font change redraws
+ * the console and keeps the logo, a console switch or a graphics
+ * application drops it.
+ */
+static void fbcon_keep_handover_logo(struct vc_data *vc,
+				     struct fb_info *info)
+{
+	logo_lines = min(vc->vc_rows, vc->vc_bottom);
+	logo_shown = FBCON_LOGO_DRAW;
+	handover_logo = true;
+	handover_vc = vc->vc_num;
+	vc->vc_top = logo_lines;
+
+	pr_info("fbcon: keeps the logo %ux%u handed over by the bootloader, the text replaces it\n",
+		info->var.xres, info->var.yres);
+}
+
+static void fbcon_drop_handover_logo(struct vc_data *vc,
+				     struct fb_info *info)
+{
+	struct fbcon_display *p = &fb_display[vc->vc_num];
+	struct fbcon_ops *ops = info->fbcon_par;
+
+	if (!handover_logo)
+		return;
+
+	handover_logo = false;
+	logo_shown = FBCON_LOGO_CANSHOW;
+	if (vc->vc_top == logo_lines)
+		vc->vc_top = 0;
+
+	pr_info("fbcon: text from %s replaces the logo handed over by the bootloader\n",
+		current->comm);
+
+	ops->clear(vc, info, real_y(p, 0), 0, vc->vc_rows, vc->vc_cols,
+		   get_color(vc, info, vc->vc_video_erase_char, 1),
+		   get_color(vc, info, vc->vc_video_erase_char, 0));
+	fbcon_clear_margins(vc, 0);
+}
+
+/* the logo is not on the screen of the text console any more */
+static void fbcon_drop_handover_logo_state(const char *what)
+{
+	handover_logo = false;
+	logo_shown = FBCON_LOGO_CANSHOW;
+
+	pr_info("fbcon: %s %s, the logo handed over by the bootloader is gone\n",
+		current->comm, what);
+}
+
+/**
+ * fbcon_handover_logo() - the screen of @info shows a logo when the console
+ * takes it over
+ * @info: framebuffer about to be registered, already showing the logo
+ *
+ * The console starts with that logo instead of the text screen.  The first
+ * text written to it clears the screen; a console switch drops the logo too.
+ */
+void fbcon_handover_logo(struct fb_info *info)
+{
+	handover_fb = info;
+}
+EXPORT_SYMBOL(fbcon_handover_logo);
+
 static void fbcon_init(struct vc_data *vc, int init)
 {
 	struct fb_info *info;
@@ -1171,6 +1246,12 @@ static void fbcon_init(struct vc_data *vc, int init)
 	if (logo)
 		fbcon_prepare_logo(vc, info, cols, rows, new_cols, new_rows);
 
+	if (info == handover_fb) {
+		handover_fb = NULL;
+		if (vc == svc)
+			fbcon_keep_handover_logo(vc, info);
+	}
+
 	if (ops->rotate_font && ops->rotate_font(info, vc)) {
 		ops->rotate = FB_ROTATE_UR;
 		set_blitting_type(vc, info);
@@ -1233,6 +1314,9 @@ finished:
 	if (vc->vc_num == logo_shown)
 		logo_shown = FBCON_LOGO_CANSHOW;
 
+	if (handover_logo && vc->vc_num == handover_vc)
+		handover_logo = false;
+
 	return;
 }
 
@@ -1276,6 +1360,8 @@ static void fbcon_clear(struct vc_data *vc, int sy, int sx, int height,
 	if (!height || !width)
 		return;
 
+	fbcon_drop_handover_logo(vc, info);
+
 	if (sy < vc->vc_top && vc->vc_top == logo_lines) {
 		vc->vc_top = 0;
 		/*
@@ -1308,10 +1394,14 @@ static void fbcon_putcs(struct vc_data *vc, const unsigned short *s,
 	struct fbcon_display *p = &fb_display[vc->vc_num];
 	struct fbcon_ops *ops = info->fbcon_par;
 
-	if (!fbcon_is_inactive(vc, info))
-		ops->putcs(vc, info, s, count, real_y(p, ypos), xpos,
-			   get_color(vc, info, scr_readw(s), 1),
-			   get_color(vc, info, scr_readw(s), 0));
+	if (fbcon_is_inactive(vc, info))
+		return;
+
+	fbcon_drop_handover_logo(vc, info);
+
+	ops->putcs(vc, info, s, count, real_y(p, ypos), xpos,
+		   get_color(vc, info, scr_readw(s), 1),
+		   get_color(vc, info, scr_readw(s), 0));
 }
 
 static void fbcon_putc(struct vc_data *vc, int c, int ypos, int xpos)
@@ -1327,6 +1417,9 @@ static void fbcon_clear_margins(struct vc_data *vc, int bottom_only)
 	struct fb_info *info = registered_fb[con2fb_map[vc->vc_num]];
 	struct fbcon_ops *ops = info->fbcon_par;
 
+	if (handover_logo)
+		return;
+
 	if (!fbcon_is_inactive(vc, info))
 		ops->clear_margins(vc, info, margin_color, bottom_only);
 }
@@ -1339,7 +1432,8 @@ static void fbcon_cursor(struct vc_data *vc, int mode)
 
 	ops->cur_blink_jiffies = msecs_to_jiffies(vc->vc_cur_blink_ms);
 
-	if (fbcon_is_inactive(vc, info) || vc->vc_deccm != 1)
+	if (fbcon_is_inactive(vc, info) || handover_logo ||
+	    vc->vc_deccm != 1)
 		return;
 
 	if (vc->vc_cursor_type & CUR_SW)
@@ -1709,6 +1803,8 @@ static bool fbcon_scroll(struct vc_data *vc, unsigned int t, unsigned int b,
 	if (fbcon_is_inactive(vc, info))
 		return true;
 
+	fbcon_drop_handover_logo(vc, info);
+
 	fbcon_cursor(vc, CM_ERASE);
 
 	/*
@@ -1903,6 +1999,8 @@ static void fbcon_bmove(struct vc_data *vc, int sy, int sx, int dy, int dx,
 	
 	if (fbcon_is_inactive(vc, info))
 		return;
+
+	fbcon_drop_handover_logo(vc, info);
 
 	if (!width || !height)
 		return;
@@ -2109,6 +2207,10 @@ static int fbcon_switch(struct vc_data *vc)
 		logo_shown = FBCON_LOGO_CANSHOW;
 	}
 
+	/* Another console takes the screen: its text is what is shown */
+	if (handover_logo && vc->vc_num != handover_vc)
+		fbcon_drop_handover_logo_state("switches consoles");
+
 	prev_console = ops->currcon;
 	if (prev_console != -1)
 		old_info = registered_fb[con2fb_map[prev_console]];
@@ -2215,8 +2317,18 @@ static int fbcon_switch(struct vc_data *vc)
 			      vc->vc_origin + vc->vc_size_row * vc->vc_top,
 			      vc->vc_size_row * (vc->vc_bottom -
 						 vc->vc_top) / 2);
+		/* the logo leaves no rows to the text: they all come back
+		   with it */
+		if (handover_logo)
+			vc->vc_top = 0;
 		return 0;
 	}
+
+	/* Redrawing the console that shows the logo (a font change, for
+	   example) keeps it: the text behind it has not been shown. */
+	if (handover_logo)
+		return 0;
+
 	return 1;
 }
 
@@ -2239,6 +2351,10 @@ static int fbcon_blank(struct vc_data *vc, int blank, int mode_switch)
 {
 	struct fb_info *info = registered_fb[con2fb_map[vc->vc_num]];
 	struct fbcon_ops *ops = info->fbcon_par;
+
+	/* the screen is given up: blanked, or taken by a graphics application */
+	if (blank && handover_logo)
+		fbcon_drop_handover_logo_state("blanks the screen");
 
 	if (mode_switch) {
 		struct fb_var_screeninfo var = info->var;

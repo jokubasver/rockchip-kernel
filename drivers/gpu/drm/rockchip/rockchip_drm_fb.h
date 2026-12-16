@@ -25,6 +25,10 @@ struct drm_framebuffer *
 rockchip_fb_alloc(struct drm_device *dev, const struct drm_mode_fb_cmd2 *mode_cmd,
 		  struct drm_gem_object **obj, unsigned int num_planes);
 
+struct drm_crtc;
+int rockchip_drm_fb_copy_logo(struct drm_framebuffer *dst,
+			      struct drm_crtc *crtc);
+
 #define to_rockchip_logo_fb(x) container_of(x, struct rockchip_drm_logo_fb, fb)
 
 struct rockchip_drm_logo_fb {

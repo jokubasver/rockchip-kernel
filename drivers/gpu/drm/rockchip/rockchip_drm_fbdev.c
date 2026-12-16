@@ -8,6 +8,7 @@
 #include <drm/drm_fb_helper.h>
 #include <drm/drm_fourcc.h>
 #include <drm/drm_probe_helper.h>
+#include <linux/fbcon.h>
 
 #include "rockchip_drm_drv.h"
 #include "rockchip_drm_gem.h"
@@ -44,6 +45,8 @@ static int rockchip_drm_fbdev_create(struct drm_fb_helper *helper,
 	struct drm_framebuffer *fb;
 	unsigned int bytes_per_pixel;
 	unsigned long offset;
+	struct drm_client_dev *client;
+	struct drm_mode_set *modeset;
 	struct fb_info *fbi;
 	size_t size;
 	int ret;
@@ -79,6 +82,23 @@ static int rockchip_drm_fbdev_create(struct drm_fb_helper *helper,
 		ret = PTR_ERR(helper->fb);
 		goto out;
 	}
+
+	/*
+	 * The console takes the display over from the logo the bootloader
+	 * handed over: start with a copy of it, or the screen goes black
+	 * here, right after the kernel put the logo on.  The copy is all
+	 * the console starts with: fbcon keeps it until text is written.
+	 */
+	client = &helper->client;
+	mutex_lock(&client->modeset_mutex);
+	drm_client_for_each_modeset(modeset, client) {
+		if (modeset->crtc &&
+		    rockchip_drm_fb_copy_logo(helper->fb, modeset->crtc)) {
+			fbcon_handover_logo(fbi);
+			break;
+		}
+	}
+	mutex_unlock(&client->modeset_mutex);
 
 	fbi->fbops = &rockchip_drm_fbdev_ops;
 
