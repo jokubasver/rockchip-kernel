@@ -17,6 +17,7 @@
 #include <linux/io.h>
 #include <linux/module.h>
 #include <linux/of.h>
+#include <linux/pinctrl/consumer.h>
 #include <linux/pinctrl/pinconf-generic.h>
 #include <linux/platform_device.h>
 #include <linux/property.h>
@@ -158,6 +159,21 @@ static int rockchip_gpio_set_direction(struct gpio_chip *chip,
 	struct rockchip_pin_bank *bank = gpiochip_get_data(chip);
 	unsigned long flags;
 	u32 data = input ? 0 : 1;
+	int ret;
+
+	/*
+	 * The mux has to be GPIO before the direction register means
+	 * anything: a pin may come up in another function (the eMMC and
+	 * flash pins of the PX30S, for instance) and nothing else switches
+	 * it when a driver takes it as a GPIO.  The 4.4 kernel and mainline
+	 * do the same here.
+	 */
+	if (input)
+		ret = pinctrl_gpio_direction_input(chip->base + offset);
+	else
+		ret = pinctrl_gpio_direction_output(chip->base + offset);
+	if (ret)
+		return ret;
 
 	raw_spin_lock_irqsave(&bank->slock, flags);
 	rockchip_gpio_writel_bit(bank, offset, data, bank->gpio_regs->port_ddr);
