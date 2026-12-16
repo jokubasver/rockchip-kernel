@@ -8,7 +8,7 @@ set -euo pipefail
 usage() {
 	cat <<USAGE
 Usage: $0 [--os DIR] [--out DIR]
-  --os DIR   ArkOS4Clone OS repository whose console folders pick the DTBs
+  --os DIR   ArkOS4Clone OS repository whose consoles/dtb folders pick the DTBs
              (default: ../arkos4clone next to this repository)
   --out DIR  build and package directory (default: out/arkos4clone)
 Environment: CROSS_COMPILE (default aarch64-linux-gnu-), JOBS (default nproc),
@@ -50,22 +50,27 @@ cd "$repo"
 make_args=(O="$build" ARCH=arm64 CROSS_COMPILE="$cross" LOCALVERSION="${LOCALVERSION-}")
 make "${make_args[@]}" clone_defconfig
 make "${make_args[@]}" -j"$jobs" Image modules dtbs
-release="$(cat "$build/include/config/kernel.release")"
+release="$(cat "$build/include/config/kernel.release")"      # e.g. 5.10.252-arkos4clone
+v510="${release%%-*}"                                        # 5.10.252
+v44=4.4.189                                                  # the two 4.4 kernels
 dts="$build/arch/arm64/boot/dts/rockchip"
 
-# The OS ships this kernel next to its 4.4 kernel: everything for 5.10 goes
-# in a 5.10 folder beside the 4.4 file it stands in for.
+# The OS keeps the DTBs of each kernel release in a folder of their own under
+# consoles/dtb/, with the overlays of that kernel in the dtbo folder in it;
+# the kernel Image stays in consoles/kernel/$v510/.
 rm -rf "$dist" "$extra"
 boot="$dist/boot/dArkOS/consoles"
-mkdir -p "$boot/kernel/5.10" "$boot/dtbo/5.10" "$dist/rootfs/dArkOS/usr" \
+mkdir -p "$boot/kernel/$v510" "$boot/dtb/$v510/dtbo" "$dist/rootfs/dArkOS/usr" \
 	"$extra/dtbs"
-cp "$build/arch/arm64/boot/Image" "$boot/kernel/5.10/Image"
-cp "$dts/rk3326-oc-voltage.dtbo" "$boot/dtbo/5.10/"
+cp "$build/arch/arm64/boot/Image" "$boot/kernel/$v510/Image"
+cp "$dts/rk3326-oc-voltage.dtbo" "$boot/dtb/$v510/dtbo/"
 cp "$dts"/rk3326-*.dtb "$extra/dtbs/"
 
-# A console's 5.10 DTB has the same name as its 4.4 one.
+# A console's DTB for this kernel has the same name as its 4.4.189 one: for
+# every consoles/dtb/4.4.189/<console>/ of the OS repository the dist tree
+# gets a consoles/dtb/<release>/<console>/ with the DTB this kernel builds.
 mapped=0
-for dir in "$consoles"/*/; do
+for dir in "$consoles"/dtb/$v44/*/; do
 	name="$(basename "$dir")"
 	for dtb in "$dir"*.dtb; do
 		[ -e "$dtb" ] || continue
@@ -74,8 +79,8 @@ for dir in "$consoles"/*/; do
 			echo "$name: $(basename "$dtb") is not built by this kernel" >&2
 			exit 1
 		fi
-		mkdir -p "$boot/$name/5.10"
-		cp "$src" "$boot/$name/5.10/"
+		mkdir -p "$boot/dtb/$v510/$name"
+		cp "$src" "$boot/dtb/$v510/$name/"
 		mapped=$((mapped + 1))
 	done
 done

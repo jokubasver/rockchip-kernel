@@ -3,16 +3,19 @@
 `build.sh` builds `clone_defconfig` out of tree and lays the result out
 exactly like the ArkOS4Clone OS repository: `dist` holds only
 `boot/dArkOS` and `rootfs/dArkOS` files, at the paths the OS uses. The OS
-keeps its 4.4 kernel; each 5.10 file goes in a `5.10` folder next to the
-4.4 file it stands in for, and the DTB selector picks one kernel.
+keeps its two 4.4.189 kernels and their DTBs; the Image of this kernel goes
+in the `5.10.252` folder of `consoles/kernel/`, its DTBs in the `5.10.252`
+folder of `consoles/dtb/` (the release of the kernel), each in the folder of
+its console, and the DTB selector picks one kernel.
 
 ```
 tools/arkos4clone/build.sh --os ../arkos4clone
 ```
 
-`--os` defaults to `../arkos4clone` next to this repository. Each console
-folder in its `boot/dArkOS/consoles` gets the 5.10 DTB of the same name as
-its 4.4 DTB; the build fails if this kernel does not build one of them.
+`--os` defaults to `../arkos4clone` next to this repository. For every
+`boot/dArkOS/consoles/dtb/4.4.189/<console>/` of the OS repository the dist
+tree gets a `boot/dArkOS/consoles/dtb/5.10.252/<console>/` with the DTB of
+the same name; the build fails if this kernel does not build one of them.
 
 The source tree must be clean of in-tree builds (no `.config`,
 `include/config` or `arch/arm64/include/generated`), or Kbuild refuses `O=`.
@@ -33,9 +36,9 @@ cp -a out/arkos4clone/dist/. ../arkos4clone/
 
 | Path | Contents |
 | --- | --- |
-| `dist/boot/dArkOS/consoles/kernel/5.10/Image` | the kernel |
-| `dist/boot/dArkOS/consoles/<console>/5.10/<dtb>` | the DTB each OS console folder uses |
-| `dist/boot/dArkOS/consoles/dtbo/5.10/rk3326-oc-voltage.dtbo` | overclock voltage overlay for this kernel |
+| `dist/boot/dArkOS/consoles/kernel/5.10.252/Image` | the kernel |
+| `dist/boot/dArkOS/consoles/dtb/5.10.252/<console>/<dtb>` | the DTB each OS console folder uses |
+| `dist/boot/dArkOS/consoles/dtb/5.10.252/dtbo/rk3326-oc-voltage.dtbo` | overclock voltage overlay for this kernel |
 | `dist/rootfs/dArkOS/usr/lib/modules/<release>/` | stripped modules, depmod run |
 | `extra/dtbs/` | every RK3326 DTB, including ones no console folder uses |
 | `extra/modules-<release>.tar.gz` | the same modules as a tarball |
@@ -69,3 +72,28 @@ the cell could no longer hold it up. `rk817_battery.lowpwr_poweroff=0`
 turns this off. Under a game's load on the R36S clone's 0.3 Ohm cell this
 comes with up to about 40 % of the charge still in the cell, which a menu
 or a lighter game could have used.
+
+## Keys of the `rockchip,key` node
+
+The 4.4 kernel of these consoles has `rk_keys.c` for the `rockchip,key`
+node of a DT: GPIO keys and ADC keys on the first entry of `io-channels`,
+the ADC values tunable at runtime
+(`adc_value_<label>` under `/sys/devices/platform/<node>/`) and
+`repeat-delay-ms` / `repeat-period-ms`. This tree had no driver for the
+node, so its DTBs described ADC keys as `adc-keys` (thresholds in
+microvolts) where the 4.4 DTBs use `rockchip,key` (raw values). The driver
+is here now: `drivers/input/keyboard/rk_keys.c`,
+`CONFIG_KEYBOARD_ROCKCHIP=y` in `clone_defconfig`. It is the 4.4 driver
+with the API of 5.10 (`timer_setup()`, `devm_iio_channel_get()`, a
+`remove` that returns an `int`) and two corrections: the key capabilities
+and the repeat delays are set before the input device is registered (in
+4.4 the delays were never applied, as they were written only if autorepeat
+was enabled before the device tree was read), and a probe without a wake
+up key no longer passes an uninitialised flag to `device_init_wakeup()`.
+The drivers that call `rk_send_power_key()` and `rk_send_wakeup_key()` had
+the empty stubs of `rk_keys.h`; with the driver in the kernel they send
+the keys, as on 4.4.
+
+The DT of the E6 has the node of its 4.4 DT in both kernels: its volume
+keys share SARADC channel 2 with the ADC keys of the joypad. Not run on a
+device yet.
