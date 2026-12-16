@@ -276,7 +276,6 @@
 		regulator-name = "vcc_host";
 		gpio = <&gpio0 RK_PB7 GPIO_ACTIVE_HIGH>;
 		enable-active-high;
-		regulator-always-on;
 		vin-supply = <&vccsys>;
 	};
 
@@ -890,7 +889,8 @@
 	};
 
 	u2phy_otg: otg-port {
-		status = "disabled";
+		status = "okay";
+		vbus-supply = <&vcc_host>;
 	};
 };
 
