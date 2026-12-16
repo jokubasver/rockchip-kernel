@@ -8,7 +8,7 @@ set -euo pipefail
 usage() {
 	cat <<USAGE
 Usage: $0 [--os DIR] [--out DIR]
-  --os DIR   ArkOS4Clone OS repository whose consoles/dtb folders pick the DTBs
+  --os DIR   ArkOS4Clone OS repository whose 4.4.189 DTB filenames select the boards
              (default: ../arkos4clone next to this repository)
   --out DIR  build and package directory (default: out/arkos4clone)
 Environment: CROSS_COMPILE (default aarch64-linux-gnu-), JOBS (default nproc),
@@ -66,23 +66,17 @@ cp "$build/arch/arm64/boot/Image" "$boot/kernel/$v510/Image"
 cp "$dts/rk3326-oc-voltage.dtbo" "$boot/dtb/$v510/dtbo/"
 cp "$dts"/rk3326-*.dtb "$extra/dtbs/"
 
-# A console's DTB for this kernel has the same name as its 4.4.189 one: for
-# every consoles/dtb/4.4.189/<console>/ of the OS repository the dist tree
-# gets a consoles/dtb/<release>/<console>/ with the DTB this kernel builds.
+# Match the OS board list by DTB filename across kernel releases.
 mapped=0
-for dir in "$consoles"/dtb/$v44/*/; do
-	name="$(basename "$dir")"
-	for dtb in "$dir"*.dtb; do
-		[ -e "$dtb" ] || continue
-		src="$dts/$(basename "$dtb")"
-		if [ ! -f "$src" ]; then
-			echo "$name: $(basename "$dtb") is not built by this kernel" >&2
-			exit 1
-		fi
-		mkdir -p "$boot/dtb/$v510/$name"
-		cp "$src" "$boot/dtb/$v510/$name/"
-		mapped=$((mapped + 1))
-	done
+for dtb in "$consoles/dtb/$v44"/*.dtb; do
+	[ -f "$dtb" ] || continue
+	src="$dts/${dtb##*/}"
+	if [ ! -f "$src" ]; then
+		echo "${dtb##*/} is not built by this kernel" >&2
+		exit 1
+	fi
+	cp "$src" "$boot/dtb/$v510/"
+	mapped=$((mapped + 1))
 done
 if [ "$mapped" -eq 0 ]; then
 	echo "no console DTBs found in $consoles" >&2

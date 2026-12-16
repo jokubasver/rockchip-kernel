@@ -5,17 +5,16 @@ exactly like the ArkOS4Clone OS repository: `dist` holds only
 `boot/dArkOS` and `rootfs/dArkOS` files, at the paths the OS uses. The OS
 keeps its two 4.4.189 kernels and their DTBs; the Image of this kernel goes
 in the `5.10.252` folder of `consoles/kernel/`, its DTBs in the `5.10.252`
-folder of `consoles/dtb/` (the release of the kernel), each in the folder of
-its console, and the DTB selector picks one kernel.
+folder of `consoles/dtb/`, and the DTB selector picks one kernel.
 
 ```
 tools/arkos4clone/build.sh --os ../arkos4clone
 ```
 
-`--os` defaults to `../arkos4clone` next to this repository. For every
-`boot/dArkOS/consoles/dtb/4.4.189/<console>/` of the OS repository the dist
-tree gets a `boot/dArkOS/consoles/dtb/5.10.252/<console>/` with the DTB of
-the same name; the build fails if this kernel does not build one of them.
+`--os` defaults to `../arkos4clone` next to this repository. For every DTB in
+`boot/dArkOS/consoles/dtb/4.4.189/` of the OS repository the dist
+tree gets a matching DTB in `boot/dArkOS/consoles/dtb/5.10.252/`.
+The build fails if any matching DTB is missing.
 
 The source tree must be clean of in-tree builds (no `.config`,
 `include/config` or `arch/arm64/include/generated`), or Kbuild refuses `O=`.
@@ -37,10 +36,10 @@ cp -a out/arkos4clone/dist/. ../arkos4clone/
 | Path | Contents |
 | --- | --- |
 | `dist/boot/dArkOS/consoles/kernel/5.10.252/Image` | the kernel |
-| `dist/boot/dArkOS/consoles/dtb/5.10.252/<console>/<dtb>` | the DTB each OS console folder uses |
+| `dist/boot/dArkOS/consoles/dtb/5.10.252/<dtb>` | one DTB per console |
 | `dist/boot/dArkOS/consoles/dtb/5.10.252/dtbo/rk3326-oc-voltage.dtbo` | overclock voltage overlay for this kernel |
 | `dist/rootfs/dArkOS/usr/lib/modules/<release>/` | stripped modules, depmod run |
-| `extra/dtbs/` | every RK3326 DTB, including ones no console folder uses |
+| `extra/dtbs/` | every RK3326 DTB, including boards outside the OS menu |
 | `extra/modules-<release>.tar.gz` | the same modules as a tarball |
 | `extra/kernel.config`, `extra/System.map` | build configuration and symbols |
 | `extra/build.json`, `extra/SHA256SUMS` | release, commit, compiler and counts; checksums of `dist` |
