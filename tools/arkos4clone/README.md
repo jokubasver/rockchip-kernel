@@ -16,6 +16,13 @@ tools/arkos4clone/build.sh --os ../arkos4clone
 tree gets a matching DTB in `boot/dArkOS/consoles/dtb/5.10.252/`.
 The build fails if any matching DTB is missing.
 
+The compiler is pinned to Linaro GCC 6.3.1 (`6.3-2017.05`), the one the
+releases use; `build.sh` stops if it finds another. It looks in
+`/opt/toolchains/gcc-linaro-6.3.1-2017.05-x86_64_aarch64-linux-gnu` first, then
+for `aarch64-linux-gnu-gcc` in `PATH`; `CROSS_COMPILE` overrides both. Modules
+only load reliably on a kernel built by the same compiler, so never mix them.
+`ANY_COMPILER=1` skips the check for test builds.
+
 The source tree must be clean of in-tree builds (no `.config`,
 `include/config` or `arch/arm64/include/generated`), or Kbuild refuses `O=`.
 Uncommitted changes are built but flagged in `build.json`.

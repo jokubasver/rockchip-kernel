@@ -11,8 +11,10 @@ Usage: $0 [--os DIR] [--out DIR]
   --os DIR   ArkOS4Clone OS repository whose 4.4.189 DTB filenames select the boards
              (default: ../arkos4clone next to this repository)
   --out DIR  build and package directory (default: out/arkos4clone)
-Environment: CROSS_COMPILE (default aarch64-linux-gnu-), JOBS (default nproc),
-             LOCALVERSION (appended to the release, default empty)
+Environment: CROSS_COMPILE (default: the pinned toolchain in /opt/toolchains,
+             else aarch64-linux-gnu- from PATH), JOBS (default nproc),
+             LOCALVERSION (appended to the release, default empty),
+             ANY_COMPILER=1 (test builds only: skip the compiler check)
 USAGE
 }
 
@@ -27,7 +29,30 @@ while [ $# -gt 0 ]; do
 	*) usage >&2; exit 2 ;;
 	esac
 done
-cross="${CROSS_COMPILE:-aarch64-linux-gnu-}"
+
+# Every release is built with this one compiler. Modules built by another can
+# fail to load (GCC 9+ changes the stack protector) with the same vermagic.
+toolchain=gcc-linaro-6.3.1-2017.05-x86_64_aarch64-linux-gnu
+gcc_pin="Linaro GCC 6.3-2017.05"
+cross="${CROSS_COMPILE:-}"
+if [ -z "$cross" ]; then
+	cross="/opt/toolchains/$toolchain/bin/aarch64-linux-gnu-"
+	[ -x "${cross}gcc" ] || cross=aarch64-linux-gnu-
+fi
+compiler="$("${cross}gcc" --version 2>/dev/null | head -n 1 || true)"
+if [[ "$compiler" != *"$gcc_pin"* ]]; then
+	if [ -z "$compiler" ] || [ "${ANY_COMPILER:-}" != 1 ]; then
+		cat >&2 <<ERR
+Wrong compiler: ${compiler:-${cross}gcc not found}
+This kernel is built with $gcc_pin. Unpack this into /opt/toolchains:
+  https://releases.linaro.org/components/toolchain/binaries/6.3-2017.05/aarch64-linux-gnu/$toolchain.tar.xz
+or point CROSS_COMPILE at it. ANY_COMPILER=1 skips this check for test builds.
+ERR
+		exit 2
+	fi
+	echo "warning: building with $compiler, not $gcc_pin" >&2
+fi
+echo "Compiler: $compiler"
 jobs="${JOBS:-$(nproc)}"
 consoles="$os/boot/dArkOS/consoles"
 if [ ! -d "$consoles" ]; then
@@ -100,7 +125,7 @@ if [ -n "$(git status --porcelain --untracked-files=no)" ]; then
 	echo "warning: uncommitted changes are part of this build" >&2
 fi
 python3 - "$dist" "$extra" "$release" "$(git rev-parse HEAD)" "$dirty" "$mapped" \
-	"$("${cross}gcc" --version | head -n 1)" <<'PY'
+	"$compiler" <<'PY'
 import json
 import sys
 from pathlib import Path
