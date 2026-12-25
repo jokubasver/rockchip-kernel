@@ -1428,6 +1428,13 @@ static u8 is_rk817_bat_initialized(struct rk817_battery_device *battery)
 	}
 }
 
+static int rk817_bat_charge_linek(struct rk817_battery_device *battery)
+{
+	int span = MAX_PERCENTAGE - battery->rsoc + battery->dsoc;
+
+	return span > 0 ? MAX_PERCENTAGE * 1000 / span : 1000;
+}
+
 static void rk817_bat_calc_sm_linek(struct rk817_battery_device *battery)
 {
 	long expected_voltage, expected_res2voltage;
@@ -1468,7 +1475,7 @@ static void rk817_bat_calc_sm_linek(struct rk817_battery_device *battery)
 		linek = -(MAX_PERCENTAGE - battery->rsoc + battery->dsoc) * 1000;
 		linek /= (MAX_PERCENTAGE - battery->delta_rsoc);
 	} else {
-		linek = MAX_PERCENTAGE * 1000 / (MAX_PERCENTAGE - battery->rsoc + battery->dsoc);
+		linek = rk817_bat_charge_linek(battery);
 	}
 	DBG("expected_voltage %ld expected_rsoc: %d\n", expected_voltage, expected_rsoc);
 	DBG("ocv_voltage %d sd_ocv_voltage: %ld, linek: %d\n", soc2vol, expected_voltage, linek);
@@ -2298,10 +2305,7 @@ static void rk817_bat_smooth_algorithm(struct rk817_battery_device *battery)
 	DBG("smooth: smooth_soc = %d, dsoc = %d, battery->sm_linek = %d\n",
 	    battery->smooth_soc, battery->dsoc, battery->sm_linek);
 
-	/* discharge status: sm_remain_cap > remain_cap, delta_cap > 0
-	 * from charge to discharge:
-	 * remain_cap may be above sm_remain_cap, delta_cap <= 0
-	 */
+	/* A positive difference means the gauge measured a net charge. */
 	delta_cap = battery->remain_cap - battery->sm_remain_cap;
 
 	DBG("smooth: sm_remain_cap: %d, remain_cap: %d, delta_cap: %d\n",
@@ -2311,15 +2315,18 @@ static void rk817_bat_smooth_algorithm(struct rk817_battery_device *battery)
 		return;
 	}
 
-	/* discharge: sm_linek < 0, if delate_cap <0, ydsoc > 0
-	 * captosoc: delta_cap * MAX_PERCENTAGE / (DIV(battery->fcc) * 1000)
-	 * delta_cap * 100 / DIV(battery->fcc)
-	 * captosoc Remainder: delta_cap * MAX_PERCENTAGE % (DIV(battery->fcc) * 1000)
-	 * delta_cap * 100 % DIV(battery->fcc)
-	 * delta_cap += battery->delta_cap_remainder;
-	 * ydsoc = battery->sm_linek * abs(delta_cap) / (10 * DIV(battery->fcc));
+	/*
+	 * The R50H can charge from DC while the RK817 reports CHRG_OFF.
+	 * Use the integrated charge over this interval, since instantaneous
+	 * current can briefly reverse under load. Keep the discharge slope
+	 * for intervals where the battery actually lost charge.
 	 */
-	cap_change = battery->sm_linek * abs(delta_cap) + battery->delta_cap_remainder;
+	if (delta_cap > 0 && battery->chrg_status == CHRG_OFF &&
+	    of_machine_is_compatible("rockchip,rk3326-r50h-linux"))
+		battery->sm_linek = rk817_bat_charge_linek(battery);
+
+	cap_change = (long)battery->sm_linek * abs(delta_cap) +
+		     battery->delta_cap_remainder;
 	ydsoc = cap_change / (10 * DIV(battery->fcc));
 
 	DBG("smooth: ydsoc = %ld, delta_cap_remainder: %d fcc = %d\n",
