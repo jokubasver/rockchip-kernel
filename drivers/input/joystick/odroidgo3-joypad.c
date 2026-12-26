@@ -41,6 +41,7 @@
 #include <linux/pwm.h>
 
 /*----------------------------------------------------------------------------*/
+#define BOOT_RUMBLE_MS		1000	/* start-up rumble */
 #define DRV_NAME "odroidgo3_joypad"
 
 /*----------------------------------------------------------------------------*/
@@ -174,7 +175,7 @@ struct joypad {
 	/* PWM 振动马达 */
 	struct input_dev *input;
 	struct pwm_device *pwm;
-	struct work_struct play_work;
+	struct delayed_work play_work;
 	u16 level;			/* 振动强度 */
 	u16 boost_weak;			/* 弱振动增强 */
 	u16 boost_strong;		/* 强振动增强 */
@@ -262,7 +263,7 @@ static void joypad_vibrator_stop(struct joypad *joypad)
 
 static void pwm_vibrator_play_work(struct work_struct *work)
 {
-	struct joypad *joypad = container_of(work,
+	struct joypad *joypad = container_of(to_delayed_work(work),
 					struct joypad, play_work);
 
 	if (joypad->level)
@@ -1847,7 +1848,7 @@ static void joypad_close(struct input_polled_dev *poll_dev)
 	mutex_unlock(&joypad->lock);
 
 	/* 如果正在振动则停止 */
-	cancel_work_sync(&joypad->play_work);
+	cancel_delayed_work_sync(&joypad->play_work);
 	joypad_vibrator_stop(joypad);
 
 	dev_info(joypad->dev, "%s: closed\n", __func__);
@@ -2338,7 +2339,7 @@ static int rumble_play_effect(struct input_dev *dev, void *data, struct ff_effec
 	joypad->level = (u16)CLAMP(boosted_level, 0, 0xffff);
 
 	dev_dbg(joypad->dev, "rumble level = %d\n", joypad->level);
-	schedule_work(&joypad->play_work);
+	mod_delayed_work(system_wq, &joypad->play_work, 0);
 
 	return 0;
 }
@@ -2352,7 +2353,7 @@ static int rumble_play_effect(struct input_dev *dev, void *data, struct ff_effec
  * 获取PWM设备并将其初始化为禁用状态.
  * 实际的振动通过力反馈接口控制.
  *
- * 注意: INIT_WORK() 由调用者 joypad_probe() 统一初始化.
+ * 注意: INIT_DELAYED_WORK() 由调用者 joypad_probe() 统一初始化.
  *
  * 返回: 成功返回0, 失败返回负错误码
  */
@@ -2835,9 +2836,9 @@ static int __maybe_unused joypad_suspend(struct device *dev)
 	struct platform_device *pdev  = to_platform_device(dev);
 	struct joypad *joypad = platform_get_drvdata(pdev);
 
-	cancel_work_sync(&joypad->play_work);
-	if (joypad->level)
-		joypad_vibrator_stop(joypad);
+	/* The start-up rumble runs with level 0, so always stop the motor. */
+	cancel_delayed_work_sync(&joypad->play_work);
+	joypad_vibrator_stop(joypad);
 
 	return 0;
 }
@@ -2865,7 +2866,7 @@ static void joypad_teardown(void *data)
 {
 	struct joypad *joypad = data;
 
-	cancel_work_sync(&joypad->play_work);
+	cancel_delayed_work_sync(&joypad->play_work);
 	joypad_vibrator_stop(joypad);
 }
 
@@ -2884,7 +2885,7 @@ static int joypad_probe(struct platform_device *pdev)
 
 	joypad->dev = dev;
 	mutex_init(&joypad->lock);
-	INIT_WORK(&joypad->play_work, pwm_vibrator_play_work);
+	INIT_DELAYED_WORK(&joypad->play_work, pwm_vibrator_play_work);
 
 	/* 设备树数据解析 */
 	error = joypad_dt_parse(dev, joypad);
@@ -2918,24 +2919,25 @@ static int joypad_probe(struct platform_device *pdev)
 	if (error)
 		return error;
 
-	/*
-	 * 启动震动: 探测时振动1秒.
-	 * 在注册输入设备之前完成, 使 sysfs 属性 (dev_groups, 探测返回后创建)
-	 * 与输入设备几乎同时出现.
-	 */
-	if (joypad->has_rumble) {
-		joypad->level = 0xFFFF;
-		joypad_vibrator_start(joypad);
-		msleep(1000);
-		joypad_vibrator_stop(joypad);
-		joypad->level = 0;
-	}
-
 	/* 轮询输入设备设置 */
 	error = joypad_input_setup(dev, joypad);
 	if (error) {
 		dev_err(dev, "input setup failed!(err = %d)\n", error);
 		return error;
+	}
+
+	/*
+	 * Start-up rumble. Registering the input device opens it (kernel input
+	 * handlers) and calibrates the stick centres, so the motor starts only
+	 * now. play_work applies the level that is current when it runs: it
+	 * stops the motor, unless a game's effect took over before that.
+	 */
+	if (joypad->has_rumble) {
+		joypad->level = 0xFFFF;
+		joypad_vibrator_start(joypad);
+		joypad->level = 0;
+		schedule_delayed_work(&joypad->play_work,
+				      msecs_to_jiffies(BOOT_RUMBLE_MS));
 	}
 
 	dev_info(dev, "%s : probe success\n", __func__);
