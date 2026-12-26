@@ -2315,7 +2315,7 @@ static int joypad_gpio_setup(struct device *dev, struct joypad *joypad)
 /**
  * rumble_play_effect() - 力反馈震动效果的回调.
  * @dev:    输入设备
- * @data:   joypad上下文 (在 input_ff_create_memless 时传入)
+ * @data:   unused, see joypad_input_setup()
  * @effect: 力反馈效果结构体
  *
  * 当用户空间触发震动效果时调用. 应用增益值并调度振动工作队列.
@@ -2324,7 +2324,8 @@ static int joypad_gpio_setup(struct device *dev, struct joypad *joypad)
  */
 static int rumble_play_effect(struct input_dev *dev, void *data, struct ff_effect *effect)
 {
-	struct joypad *joypad = data;
+	struct input_polled_dev *poll_dev = input_get_drvdata(dev);
+	struct joypad *joypad = poll_dev->private;
 	u32 boosted_level;
 
 	if (effect->type != FF_RUMBLE)
@@ -2512,7 +2513,8 @@ static int joypad_input_setup(struct device *dev, struct joypad *joypad)
 
 	if (joypad->has_rumble) {
 		input_set_capability(input, EV_FF, FF_RUMBLE);
-		error = input_ff_create_memless(input, joypad, rumble_play_effect);
+		/* ff-memless frees the data it is given, and joypad is devm memory. */
+		error = input_ff_create_memless(input, NULL, rumble_play_effect);
 		if (error) {
 			dev_err(dev, "unable to register rumble, err=%d\n",
 				error);
