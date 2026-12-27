@@ -3663,10 +3663,17 @@ static int dwc2_hcd_hub_control(struct dwc2_hsotg *hsotg, u16 typereq,
 		case USB_PORT_FEAT_POWER:
 			dev_dbg(hsotg->dev,
 				"SetPortFeature - USB_PORT_FEAT_POWER\n");
+			/*
+			 * The hub driver power cycles the port because the
+			 * device on it does not answer. HPRT0_PWR alone does
+			 * not switch VBUS when the PHY owns the supply.
+			 */
+			if (test_and_clear_bit(HCD_FLAG_POWER_ON, &hcd->flags) &&
+			    !hsotg->vbus_supply)
+				phy_reset(hsotg->phy);
 			hprt0 = dwc2_read_hprt0(hsotg);
 			pwr = hprt0 & HPRT0_PWR;
 			hprt0 |= HPRT0_PWR;
-			clear_bit(HCD_FLAG_POWER_ON, &hcd->flags);
 			dwc2_writel(hsotg, hprt0, HPRT0);
 			if (!pwr)
 				dwc2_vbus_supply_init(hsotg);

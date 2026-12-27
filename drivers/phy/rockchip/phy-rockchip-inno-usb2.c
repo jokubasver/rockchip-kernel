@@ -1084,9 +1084,44 @@ static int rockchip_usb2phy_set_mode(struct phy *phy,
 	return ret;
 }
 
+/*
+ * Switch the VBUS supply of the OTG port off and on again. The host controller
+ * asks for this when a device on the port no longer answers, so leave the
+ * supply off long enough for the device to really lose its power.
+ */
+static int rockchip_usb2phy_cycle_vbus(struct phy *phy)
+{
+	struct rockchip_usb2phy_port *rport = phy_get_drvdata(phy);
+	int ret = 0;
+
+	if (rport->port_id != USB2PHY_PORT_OTG)
+		return 0;
+
+	mutex_lock(&rport->mutex);
+
+	if (!rport->vbus || !rport->vbus_enabled)
+		goto out;
+
+	dev_info(&phy->dev, "power cycle VBUS\n");
+
+	ret = rockchip_set_vbus_power(rport, false);
+	if (ret)
+		goto out;
+
+	msleep(1000);
+	ret = rockchip_set_vbus_power(rport, true);
+	/* Time for the supply to rise and the device to start */
+	msleep(100);
+out:
+	mutex_unlock(&rport->mutex);
+
+	return ret;
+}
+
 static const struct phy_ops rockchip_usb2phy_ops = {
 	.init		= rockchip_usb2phy_init,
 	.exit		= rockchip_usb2phy_exit,
+	.reset		= rockchip_usb2phy_cycle_vbus,
 	.power_on	= rockchip_usb2phy_power_on,
 	.power_off	= rockchip_usb2phy_power_off,
 	.set_mode	= rockchip_usb2phy_set_mode,
