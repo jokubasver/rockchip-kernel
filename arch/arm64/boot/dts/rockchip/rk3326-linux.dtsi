@@ -167,3 +167,9 @@
 &video_phy {
 	status = "okay";
 };
+
+/* Idle until something opens /dev/watchdog; the reset lets it be stopped. */
+&wdt {
+	resets = <&cru SRST_WDT_NS_P>;
+	status = "okay";
+};
