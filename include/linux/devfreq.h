@@ -100,6 +100,8 @@ struct devfreq_dev_status {
  * @freq_table:		Optional list of frequencies to support statistics
  *			and freq_table must be generated in ascending order.
  * @max_state:		The size of freq_table.
+ * @boot_max_freq:	Optional first value of the user's max_freq limit, in Hz.
+ *			0 means no limit. Userspace can raise it later.
  */
 struct devfreq_dev_profile {
 	unsigned long initial_freq;
@@ -114,6 +116,7 @@ struct devfreq_dev_profile {
 
 	unsigned long *freq_table;
 	unsigned int max_state;
+	unsigned long boot_max_freq;
 };
 
 /**

@@ -771,6 +771,7 @@ struct devfreq *devfreq_add_device(struct device *dev,
 {
 	struct devfreq *devfreq;
 	struct devfreq_governor *governor;
+	s32 user_max = PM_QOS_MAX_FREQUENCY_DEFAULT_VALUE;
 	int err = 0;
 
 	if (!dev || !profile || !governor_name) {
@@ -879,9 +880,13 @@ struct devfreq *devfreq_add_device(struct device *dev,
 				     DEV_PM_QOS_MIN_FREQUENCY, 0);
 	if (err < 0)
 		goto err_devfreq;
+	/* Set before the governor starts, so no faster rate is ever used */
+	if (profile->boot_max_freq)
+		user_max = min_t(unsigned long, user_max,
+				 max(profile->boot_max_freq,
+				     devfreq->scaling_min_freq) / HZ_PER_KHZ);
 	err = dev_pm_qos_add_request(dev, &devfreq->user_max_freq_req,
-				     DEV_PM_QOS_MAX_FREQUENCY,
-				     PM_QOS_MAX_FREQUENCY_DEFAULT_VALUE);
+				     DEV_PM_QOS_MAX_FREQUENCY, user_max);
 	if (err < 0)
 		goto err_devfreq;
 

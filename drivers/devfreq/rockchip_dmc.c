@@ -3682,6 +3682,7 @@ static int rockchip_dmcfreq_add_devfreq(struct rockchip_dmcfreq *dmcfreq)
 	dev_pm_opp_put(opp);
 
 	devp->initial_freq = dmcfreq->rate;
+	devp->boot_max_freq = rockchip_boot_devfreq_limit(dev);
 	devfreq = devm_devfreq_add_device(dev, devp, "dmc_ondemand",
 					  &dmcfreq->ondemand_data);
 	if (IS_ERR(devfreq)) {

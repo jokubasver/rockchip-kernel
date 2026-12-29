@@ -471,6 +471,14 @@
 			The value cannot enable frequencies absent from the OPP
 			table. An invalid value is ignored.
 
+	boot_ddrfreq= [ARM64,ROCKCHIP] Initial DMC devfreq maximum in MHz.
+			Faster OPPs up to max_ddrfreq= exist but stay unused
+			until userspace raises max_freq.
+
+	boot_gpufreq= [ARM64,ROCKCHIP] Initial GPU devfreq maximum in MHz.
+			Faster OPPs up to max_gpufreq= exist but stay unused
+			until userspace raises max_freq.
+
 	bootconfig	[KNL]
 			Extended command line options can be added to an initrd
 			and this will cause the kernel to look for it.

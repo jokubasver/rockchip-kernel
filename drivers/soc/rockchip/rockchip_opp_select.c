@@ -90,6 +90,9 @@ static int lkg_version;
 static unsigned long max_cpufreq_hz;
 static unsigned long max_gpufreq_hz;
 static unsigned long max_ddrfreq_hz;
+/* The limits the GPU and DDR start with; userspace can raise them. */
+static unsigned long boot_gpufreq_hz;
+static unsigned long boot_ddrfreq_hz;
 
 /*
  * Boards opt in to the ArkOS CPU boot behaviour with "rockchip,boot-max-freq"
@@ -155,6 +158,35 @@ static int __init max_ddrfreq_setup(char *value)
 				       "max_ddrfreq");
 }
 __setup("max_ddrfreq=", max_ddrfreq_setup);
+
+static int __init boot_gpufreq_setup(char *value)
+{
+	return rockchip_max_freq_setup(value, &boot_gpufreq_hz,
+				       "boot_gpufreq");
+}
+__setup("boot_gpufreq=", boot_gpufreq_setup);
+
+static int __init boot_ddrfreq_setup(char *value)
+{
+	return rockchip_max_freq_setup(value, &boot_ddrfreq_hz,
+				       "boot_ddrfreq");
+}
+__setup("boot_ddrfreq=", boot_ddrfreq_setup);
+
+/*
+ * The first max_freq limit of the GPU or DDR devfreq device in Hz, 0 for none.
+ * It leaves the faster OPPs that max_gpufreq= and max_ddrfreq= allow in place,
+ * unused until userspace raises the limit, as boot_cpufreq= does for the CPU.
+ */
+unsigned long rockchip_boot_devfreq_limit(struct device *dev)
+{
+	if (of_node_name_eq(dev->of_node, "gpu"))
+		return boot_gpufreq_hz;
+	if (of_node_name_eq(dev->of_node, "dmc"))
+		return boot_ddrfreq_hz;
+	return 0;
+}
+EXPORT_SYMBOL(rockchip_boot_devfreq_limit);
 
 /*
  * temp = temp * 10

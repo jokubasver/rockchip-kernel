@@ -699,6 +699,7 @@ int kbase_devfreq_init(struct kbase_device *kbdev)
 	dp->get_dev_status = kbase_devfreq_status;
 	dp->get_cur_freq = kbase_devfreq_cur_freq;
 	dp->exit = kbase_devfreq_exit;
+	dp->boot_max_freq = rockchip_boot_devfreq_limit(kbdev->dev);
 
 	if (kbase_devfreq_init_freq_table(kbdev, dp))
 		return -EFAULT;
