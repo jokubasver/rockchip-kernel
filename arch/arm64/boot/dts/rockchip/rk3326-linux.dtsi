@@ -159,6 +159,14 @@
 };
 
 &soc_thermal {
+	/*
+	 * The default controller only adds up the time above the target, so
+	 * under a long load the CPU clock kept sinking although the target
+	 * was not reached. Add up both ways, and slowly: this runs every 20 ms.
+	 */
+	k_i = <1>;
+	integral_cutoff = <20000>;
+
 	cooling-maps {
 		/delete-node/ map1;
 	};
