@@ -17,6 +17,29 @@
 	/* ArkOS boot.ini default; also lets max_cpufreq= pick the PLL scale. */
 	rockchip,boot-max-freq = <1296000000>;
 
+	/*
+	 * Between 816, 1008 and 1200 MHz: a hot CPU runs there, and 1200 MHz
+	 * takes almost half as much power again as 1008 MHz.
+	 */
+	opp-912000000 {
+		opp-hz = /bits/ 64 <912000000>;
+		opp-microvolt = <1125000 1125000 1350000>;
+		opp-microvolt-L0 = <1125000 1125000 1350000>;
+		opp-microvolt-L1 = <1075000 1075000 1350000>;
+		opp-microvolt-L2 = <1075000 1075000 1350000>;
+		opp-microvolt-L3 = <1000000 1000000 1350000>;
+		clock-latency-ns = <40000>;
+	};
+	opp-1104000000 {
+		opp-hz = /bits/ 64 <1104000000>;
+		opp-microvolt = <1250000 1250000 1350000>;
+		opp-microvolt-L0 = <1250000 1250000 1350000>;
+		opp-microvolt-L1 = <1200000 1200000 1350000>;
+		opp-microvolt-L2 = <1200000 1200000 1350000>;
+		opp-microvolt-L3 = <1125000 1125000 1350000>;
+		clock-latency-ns = <40000>;
+	};
+
 	/* Complete the supported 24 MHz CPU PLL steps. */
 	opp-1320000000 {
 		opp-hz = /bits/ 64 <1320000000>;
