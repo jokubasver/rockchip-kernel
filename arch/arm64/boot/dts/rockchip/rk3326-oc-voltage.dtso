@@ -97,6 +97,38 @@
 				opp-microvolt-L2 = <1300000>;
 				opp-microvolt-L3 = <1300000>;
 			};
+
+			opp-1044000000 {
+				opp-microvolt = <1300000>;
+				opp-microvolt-L0 = <1300000>;
+				opp-microvolt-L1 = <1300000>;
+				opp-microvolt-L2 = <1300000>;
+				opp-microvolt-L3 = <1300000>;
+			};
+
+			opp-1056000000 {
+				opp-microvolt = <1300000>;
+				opp-microvolt-L0 = <1300000>;
+				opp-microvolt-L1 = <1300000>;
+				opp-microvolt-L2 = <1300000>;
+				opp-microvolt-L3 = <1300000>;
+			};
+
+			opp-1068000000 {
+				opp-microvolt = <1300000>;
+				opp-microvolt-L0 = <1300000>;
+				opp-microvolt-L1 = <1300000>;
+				opp-microvolt-L2 = <1300000>;
+				opp-microvolt-L3 = <1300000>;
+			};
+
+			opp-1080000000 {
+				opp-microvolt = <1300000>;
+				opp-microvolt-L0 = <1300000>;
+				opp-microvolt-L1 = <1300000>;
+				opp-microvolt-L2 = <1300000>;
+				opp-microvolt-L3 = <1300000>;
+			};
 		};
 	};
 };

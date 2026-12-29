@@ -4,7 +4,7 @@
  * Include from the selected board DTS only.
  *
  * The 5.10 clock and DDR firmware expose 600 MHz GPU and 1032 MHz DMC. Faster
- * GPU ones exist only when max_gpufreq= asks for them.
+ * ones exist only when max_gpufreq= or max_ddrfreq= asks for them.
  * The 4.4 640/1040 MHz requests resolve to these physical rates, so do not
  * add duplicate nominal OPPs.
  */
@@ -205,6 +205,9 @@
 };
 
 &dmc_opp_table {
+	/* The ceiling without max_ddrfreq=. */
+	rockchip,boot-max-freq = <1032000000>;
+
 	opp-924000000 {
 		opp-hz = /bits/ 64 <924000000>;
 		opp-microvolt = <1175000>;
@@ -216,6 +219,39 @@
 	/* Trusted firmware realizes the 4.4 tree's 1040 MHz request as 1032 MHz. */
 	opp-1032000000 {
 		opp-hz = /bits/ 64 <1032000000>;
+		opp-microvolt = <1200000>;
+		opp-microvolt-L0 = <1200000>;
+		opp-microvolt-L1 = <1200000>;
+		opp-microvolt-L2 = <1200000>;
+		opp-microvolt-L3 = <1200000>;
+	};
+	/* The firmware sets the DDR PLL in steps of 12 MHz of DMC clock. */
+	opp-1044000000 {
+		opp-hz = /bits/ 64 <1044000000>;
+		opp-microvolt = <1200000>;
+		opp-microvolt-L0 = <1200000>;
+		opp-microvolt-L1 = <1200000>;
+		opp-microvolt-L2 = <1200000>;
+		opp-microvolt-L3 = <1200000>;
+	};
+	opp-1056000000 {
+		opp-hz = /bits/ 64 <1056000000>;
+		opp-microvolt = <1200000>;
+		opp-microvolt-L0 = <1200000>;
+		opp-microvolt-L1 = <1200000>;
+		opp-microvolt-L2 = <1200000>;
+		opp-microvolt-L3 = <1200000>;
+	};
+	opp-1068000000 {
+		opp-hz = /bits/ 64 <1068000000>;
+		opp-microvolt = <1200000>;
+		opp-microvolt-L0 = <1200000>;
+		opp-microvolt-L1 = <1200000>;
+		opp-microvolt-L2 = <1200000>;
+		opp-microvolt-L3 = <1200000>;
+	};
+	opp-1080000000 {
+		opp-hz = /bits/ 64 <1080000000>;
 		opp-microvolt = <1200000>;
 		opp-microvolt-L0 = <1200000>;
 		opp-microvolt-L1 = <1200000>;
