@@ -11,6 +11,7 @@
 #include <linux/of_address.h>
 #include <linux/of_device.h>
 #include <linux/rockchip/cpu.h>
+#include <linux/slab.h>
 #include <linux/syscore_ops.h>
 #include <dt-bindings/clock/px30-cru.h>
 #include "clk.h"
@@ -901,11 +902,125 @@ static struct rockchip_clk_branch px30_gpu_src_clk[] __initdata = {
 			PX30_CLKGATE_CON(0), 8, GFLAGS),
 };
 
-static struct rockchip_clk_branch rk3326_gpu_src_clk[] __initdata = {
-	COMPOSITE(0, "clk_gpu_src", mux_gpll_dmycpll_usb480m_npll_p, 0,
-			PX30_CLKSEL_CON(1), 6, 2, MFLAGS, 0, 4, DFLAGS,
-			PX30_CLKGATE_CON(0), 8, GFLAGS),
+/*
+ * NPLL feeds only the GPU on RK3326, so it can follow the GPU: that gives the
+ * rates that no PLL has at its normal speed. It runs at twice the GPU rate then.
+ */
+#define RK3326_GPU_NPLL_IDX		3
+#define RK3326_GPU_NPLL_DIV		2
+#define RK3326_GPU_NPLL_RATE_MIN	400000000UL
+#define RK3326_GPU_NPLL_RATE_MAX	804000000UL
+
+static unsigned long rk3326_gpu_recalc_rate(struct clk_hw *hw,
+					    unsigned long parent_rate)
+{
+	return clk_divider_ops.recalc_rate(hw, parent_rate);
+}
+
+/*
+ * The generic divider would ask any parent for a better rate. GPLL also clocks
+ * the buses and must never change, so only NPLL may get a new rate here.
+ */
+static int rk3326_gpu_determine_rate(struct clk_hw *hw,
+				     struct clk_rate_request *req)
+{
+	unsigned int max_div = clk_div_mask(to_clk_divider(hw)->width) + 1;
+	unsigned long want = max(req->rate, 1UL);
+	unsigned long best_diff = ULONG_MAX;
+	unsigned long prate, rate, diff, div;
+	struct clk_hw *parent;
+	int i;
+
+	req->best_parent_hw = NULL;
+	for (i = 0; i < clk_hw_get_num_parents(hw); i++) {
+		parent = clk_hw_get_parent_by_index(hw, i);
+		if (!parent)
+			continue;
+		prate = clk_hw_get_rate(parent);
+		if (!prate)
+			continue;
+
+		/* want can be ULONG_MAX */
+		div = want < prate ? DIV_ROUND_UP(prate, want) : 1;
+		div = min_t(unsigned long, div, max_div);
+		rate = DIV_ROUND_UP(prate, div);
+		diff = rate > want ? rate - want : want - rate;
+		if (diff < best_diff) {
+			best_diff = diff;
+			req->best_parent_hw = parent;
+			req->best_parent_rate = prate;
+			req->rate = rate;
+		}
+	}
+
+	parent = clk_hw_get_parent_by_index(hw, RK3326_GPU_NPLL_IDX);
+	if (best_diff && parent && want >= RK3326_GPU_NPLL_RATE_MIN &&
+	    want <= RK3326_GPU_NPLL_RATE_MAX) {
+		req->best_parent_hw = parent;
+		req->best_parent_rate = want * RK3326_GPU_NPLL_DIV;
+		req->rate = want;
+	}
+
+	return req->best_parent_hw ? 0 : -EINVAL;
+}
+
+static int rk3326_gpu_set_rate(struct clk_hw *hw, unsigned long rate,
+			       unsigned long parent_rate)
+{
+	return clk_divider_ops.set_rate(hw, rate, parent_rate);
+}
+
+static const struct clk_ops rk3326_gpu_div_ops = {
+	.recalc_rate = rk3326_gpu_recalc_rate,
+	.determine_rate = rk3326_gpu_determine_rate,
+	.set_rate = rk3326_gpu_set_rate,
 };
+
+static void __init rk3326_register_gpu_src(struct rockchip_clk_provider *ctx)
+{
+	struct clk_divider *div;
+	struct clk_gate *gate;
+	struct clk_mux *mux;
+	struct clk_hw *hw;
+
+	mux = kzalloc(sizeof(*mux), GFP_KERNEL);
+	div = kzalloc(sizeof(*div), GFP_KERNEL);
+	gate = kzalloc(sizeof(*gate), GFP_KERNEL);
+	if (!mux || !div || !gate)
+		goto err;
+
+	mux->reg = ctx->reg_base + PX30_CLKSEL_CON(1);
+	mux->shift = 6;
+	mux->mask = GENMASK(1, 0);
+	mux->flags = MFLAGS;
+	mux->lock = &ctx->lock;
+
+	div->reg = ctx->reg_base + PX30_CLKSEL_CON(1);
+	div->shift = 0;
+	div->width = 4;
+	div->flags = DFLAGS;
+	div->lock = &ctx->lock;
+
+	gate->reg = ctx->reg_base + PX30_CLKGATE_CON(0);
+	gate->bit_idx = 8;
+	gate->flags = GFLAGS;
+	gate->lock = &ctx->lock;
+
+	hw = clk_hw_register_composite(NULL, "clk_gpu_src",
+				       mux_gpll_dmycpll_usb480m_npll_p,
+				       ARRAY_SIZE(mux_gpll_dmycpll_usb480m_npll_p),
+				       &mux->hw, &clk_mux_ops,
+				       &div->hw, &rk3326_gpu_div_ops,
+				       &gate->hw, &clk_gate_ops,
+				       CLK_SET_RATE_PARENT);
+	if (!IS_ERR(hw))
+		return;
+err:
+	pr_err("%s: failed to register clk_gpu_src\n", __func__);
+	kfree(gate);
+	kfree(div);
+	kfree(mux);
+}
 
 static struct rockchip_clk_branch px30_clk_pmu_branches[] __initdata = {
 	/*
@@ -1046,8 +1161,7 @@ static void __init px30_clk_init(struct device_node *np)
 		rockchip_clk_register_branches(ctx, px30_gpu_src_clk,
 				       ARRAY_SIZE(px30_gpu_src_clk));
 	else
-		rockchip_clk_register_branches(ctx, rk3326_gpu_src_clk,
-				       ARRAY_SIZE(rk3326_gpu_src_clk));
+		rk3326_register_gpu_src(ctx);
 
 	rockchip_soc_id_init();
 	if (soc_is_px30s())
