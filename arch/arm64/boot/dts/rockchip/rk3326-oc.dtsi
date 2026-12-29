@@ -124,6 +124,30 @@
 	};
 };
 
+/*
+ * The CPU reaches the memory through logic on vdd_logic. The base table asks for
+ * 1.0 V at 1.512 GHz, and that is what the rail has while GPU and DMC are quiet:
+ * the CPU then writes wrong bits to the RAM. 1.05 V hangs, 1.1 V works. Boards
+ * stop at 1.15 V.
+ */
+&bus_apll_opp_table {
+	opp-1296000000 {
+		opp-hz = /bits/ 64 <1296000000>;
+		opp-microvolt = <1000000>;
+	};
+	opp-1488000000 {
+		opp-hz = /bits/ 64 <1488000000>;
+		opp-microvolt = <1050000>;
+	};
+	opp-1512000000 {
+		opp-microvolt = <1125000>;
+	};
+	opp-1608000000 {
+		opp-hz = /bits/ 64 <1608000000>;
+		opp-microvolt = <1150000>;
+	};
+};
+
 &gpu_opp_table {
 	opp-600000000 {
 		opp-hz = /bits/ 64 <600000000>;
