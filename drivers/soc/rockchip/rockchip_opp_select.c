@@ -95,20 +95,25 @@ static unsigned long max_ddrfreq_hz;
  * Boards opt in to the ArkOS CPU boot behaviour with "rockchip,boot-max-freq"
  * (Hz) on the CPU OPP table: it is the ceiling when boot.ini omits
  * max_cpufreq=, and it lets max_cpufreq= select the CPU PLL scale.
+ * On the GPU and DMC OPP tables it is the ceiling without max_gpufreq= and
+ * max_ddrfreq=, so untested overclocks need an explicit request.
  */
 static unsigned long rockchip_boot_max_freq(struct device *dev,
 					    struct device_node *np)
 {
+	unsigned long limit;
 	u32 def = 0;
 
 	if (of_node_name_eq(dev->of_node, "gpu"))
-		return max_gpufreq_hz;
-	if (of_node_name_eq(dev->of_node, "dmc"))
-		return max_ddrfreq_hz;
-	if (!of_node_name_eq(dev->of_node, "cpu"))
+		limit = max_gpufreq_hz;
+	else if (of_node_name_eq(dev->of_node, "dmc"))
+		limit = max_ddrfreq_hz;
+	else if (of_node_name_eq(dev->of_node, "cpu"))
+		limit = max_cpufreq_hz;
+	else
 		return 0;
-	if (max_cpufreq_hz)
-		return max_cpufreq_hz;
+	if (limit)
+		return limit;
 
 	of_property_read_u32(np, "rockchip,boot-max-freq", &def);
 	return def;
