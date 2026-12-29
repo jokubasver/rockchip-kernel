@@ -3,7 +3,8 @@
  * R36S clone overclock OPPs, based on the 4.4 rk3326-oc.dtsi.
  * Include from the selected board DTS only.
  *
- * The 5.10 clock and DDR firmware expose 600 MHz GPU and 1032 MHz DMC.
+ * The 5.10 clock and DDR firmware expose 600 MHz GPU and 1032 MHz DMC. Faster
+ * GPU ones exist only when max_gpufreq= asks for them.
  * The 4.4 640/1040 MHz requests resolve to these physical rates, so do not
  * add duplicate nominal OPPs.
  */
@@ -149,8 +150,52 @@
 };
 
 &gpu_opp_table {
+	/* The ceiling without max_gpufreq=. */
+	rockchip,boot-max-freq = <600000000>;
+
 	opp-600000000 {
 		opp-hz = /bits/ 64 <600000000>;
+		opp-microvolt = <1175000>;
+		opp-microvolt-L0 = <1175000>;
+		opp-microvolt-L1 = <1175000>;
+		opp-microvolt-L2 = <1175000>;
+		opp-microvolt-L3 = <1175000>;
+	};
+	/* NPLL runs at twice these rates; 520 MHz takes it back to 1040 MHz. */
+	opp-624000000 {
+		opp-hz = /bits/ 64 <624000000>;
+		opp-microvolt = <1175000>;
+		opp-microvolt-L0 = <1175000>;
+		opp-microvolt-L1 = <1175000>;
+		opp-microvolt-L2 = <1175000>;
+		opp-microvolt-L3 = <1175000>;
+	};
+	opp-648000000 {
+		opp-hz = /bits/ 64 <648000000>;
+		opp-microvolt = <1175000>;
+		opp-microvolt-L0 = <1175000>;
+		opp-microvolt-L1 = <1175000>;
+		opp-microvolt-L2 = <1175000>;
+		opp-microvolt-L3 = <1175000>;
+	};
+	opp-672000000 {
+		opp-hz = /bits/ 64 <672000000>;
+		opp-microvolt = <1175000>;
+		opp-microvolt-L0 = <1175000>;
+		opp-microvolt-L1 = <1175000>;
+		opp-microvolt-L2 = <1175000>;
+		opp-microvolt-L3 = <1175000>;
+	};
+	opp-696000000 {
+		opp-hz = /bits/ 64 <696000000>;
+		opp-microvolt = <1175000>;
+		opp-microvolt-L0 = <1175000>;
+		opp-microvolt-L1 = <1175000>;
+		opp-microvolt-L2 = <1175000>;
+		opp-microvolt-L3 = <1175000>;
+	};
+	opp-720000000 {
+		opp-hz = /bits/ 64 <720000000>;
 		opp-microvolt = <1175000>;
 		opp-microvolt-L0 = <1175000>;
 		opp-microvolt-L1 = <1175000>;
