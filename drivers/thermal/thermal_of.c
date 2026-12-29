@@ -1084,6 +1084,17 @@ int __init of_parse_thermal_zones(void)
 		if (!of_property_read_u32(child, "sustainable-power", &prop))
 			tzp->sustainable_power = prop;
 
+		/*
+		 * Constants of the power allocator's controller, in the units
+		 * of the sysfs files with the same names. What is left out is
+		 * estimated by the governor.
+		 */
+		of_property_read_s32(child, "k_po", &tzp->k_po);
+		of_property_read_s32(child, "k_pu", &tzp->k_pu);
+		of_property_read_s32(child, "k_i", &tzp->k_i);
+		of_property_read_s32(child, "integral_cutoff",
+				     &tzp->integral_cutoff);
+
 		for (i = 0; i < tz->ntrips; i++)
 			mask |= 1 << i;
 
