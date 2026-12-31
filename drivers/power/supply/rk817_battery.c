@@ -425,6 +425,7 @@ struct battery_platform_data {
 	u32 design_max_voltage;
 	int fake_full_soc;
 	int charge_stay_awake;
+	bool external_charge_path;
 };
 
 struct rk817_battery_device {
@@ -1850,6 +1851,9 @@ static int rk817_bat_parse_dt(struct rk817_battery_device *battery)
 	if (ret < 0)
 		dev_info(dev, "charge_stay_awake missing!\n");
 
+	pdata->external_charge_path =
+		of_property_read_bool(np, "rockchip,external-charge-path");
+
 	ret = of_property_read_u32(np, "fake_full_soc", &pdata->fake_full_soc);
 	if (ret < 0)
 		dev_info(dev, "fake_full_soc missing!\n");
@@ -2316,13 +2320,13 @@ static void rk817_bat_smooth_algorithm(struct rk817_battery_device *battery)
 	}
 
 	/*
-	 * The R50H can charge from DC while the RK817 reports CHRG_OFF.
+	 * An external path can charge the battery while the RK817 reports CHRG_OFF.
 	 * Use the integrated charge over this interval, since instantaneous
 	 * current can briefly reverse under load. Keep the discharge slope
 	 * for intervals where the battery actually lost charge.
 	 */
-	if (delta_cap > 0 && battery->chrg_status == CHRG_OFF &&
-	    of_machine_is_compatible("rockchip,rk3326-r50h-linux"))
+	if (battery->pdata->external_charge_path &&
+	    battery->chrg_status == CHRG_OFF && delta_cap > 0)
 		battery->sm_linek = rk817_bat_charge_linek(battery);
 
 	cap_change = (long)battery->sm_linek * abs(delta_cap) +
