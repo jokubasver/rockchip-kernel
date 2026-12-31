@@ -17,6 +17,10 @@ Optional properties :
  - monitor_sec: poll seconds for battery delay work
  - virtual_power: test mode for none battery
  - energy_mode: try to use all power of battery
+ - rockchip,external-charge-path: Optional boolean. The battery can charge
+   while the RK817 internal charger reports CHRG_OFF. When present, a net
+   increase in the coulomb counter selects the charging slope for displayed
+   state of charge even in that state.
 
 Example:
 
