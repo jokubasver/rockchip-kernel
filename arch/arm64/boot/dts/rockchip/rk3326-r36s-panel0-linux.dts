@@ -882,6 +882,7 @@
 
 		battery {
 			compatible = "rk817,battery", "rk817_fg";
+			rockchip,external-charge-path;
 			ocv_table = <
 			3165 3220 3280 3330 3380 3430 3480
 			3530 3580 3630 3670 3710 3750 3790
